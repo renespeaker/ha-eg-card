@@ -107,6 +107,17 @@ test('Geschoss zeichnen: Wände, Fenster, Türöffnung, Treppe, Raumnamen', () =
   assert.throws(() => floorLayers(normalizeConfig({ floors: [{ ...floor, openings: [{ side: 'oben', from: 1, to: 2 }] }] }).floors[0]), /Seite/);
 });
 
+test('Außenbereich: Flächen unter dem Haus, Nebengebäude als Block, Bildgröße unverändert', () => {
+  const c = normalizeConfig(CONFIG);
+  const eg = floorLayers(c.floors[0], c.view);
+  assert.match(eg.under, /class="gd gd-lawn"/);
+  assert.match(eg.under, /class="gd gd-street"/);
+  assert.ok(eg.under.indexOf('gd-lawn') < eg.under.indexOf('class="fl"'), 'Rasen liegt unter dem Boden');
+  assert.match(eg.scene, /class="obt"/, 'Gartenhaus als Block');
+  const ohne = normalizeConfig({ ...CONFIG, floors: [{ ...CONFIG.floors[0], ground: [] }] });
+  assert.deepEqual(viewBox([c.floors[0]], c.view), viewBox(ohne.floors, ohne.view));
+});
+
 test('Art der Nadel', () => {
   assert.equal(markerType({ entity: 'light.a' }), 'light');
   assert.equal(markerType({ entity: 'cover.a' }), 'cover');

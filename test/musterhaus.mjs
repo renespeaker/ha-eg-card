@@ -49,7 +49,20 @@ export const CONFIG = {
         { name: 'Diele', pos: [4.7, 9.9] },
         { name: 'WC', pos: [8.0, 10.0] },
       ],
-      labels: [{ text: 'STRASSE', pos: [4.5, 12.0] }],
+      // Außenbereich, nur angedeutet: Rasen hinten, Terrasse, Vorgarten mit Weg, Einfahrt, Gartenhaus
+      ground: [
+        { from: [-5, -6], to: [14, 0], kind: 'lawn' },
+        { from: [0.5, -1.5], to: [5.5, 0], kind: 'terrace' },
+        { from: [-5, 0], to: [0, 11], kind: 'lawn' },
+        { from: [9, 0], to: [14, 11], kind: 'lawn' },
+        { from: [-5, 11], to: [3.8, 16], kind: 'bed' },
+        { from: [3.8, 11], to: [5.0, 16], kind: 'paving' },
+        { from: [5.0, 11], to: [9.5, 16], kind: 'bed' },
+        { from: [9.5, 4], to: [12.5, 16], kind: 'paving' },
+        { from: [-5, 16], to: [14, 22], kind: 'street' },
+        { from: [10, -4.5], to: [12.5, -2.5], height: 1.6 },
+      ],
+      labels: [{ text: 'STRASSE', pos: [4.5, 17.2] }, { text: 'TERRASSE', pos: [4.0, -0.8] }],
       markers: [
         { entity: 'light.wohnzimmer', name: 'Licht Wohnen', short: 'Wohnen', pos: [4.2, 3.6], z: 1.3, glow: [0.3, 0.3, 8.7, 6.0] },
         { entity: 'light.kueche', name: 'Licht Küche', short: 'Küche', pos: [2.3, 8.3], z: 1.6, glow: [0.3, 6.15, 3.45, 10.7] },

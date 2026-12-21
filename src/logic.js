@@ -81,6 +81,7 @@ export function normalizeFloor(fl, i) {
     walls: list('walls'),
     furniture: list('furniture'),
     marks: list('marks'),
+    ground: list('ground'),
     stairs,
     holes: list('holes'),
     rooms: list('rooms'),
@@ -351,6 +352,12 @@ export function floorLayers(fl, view = DEFAULT_VIEW) {
   const { P } = pr;
   const { w, d, t } = fl;
   const under = [];
+  // Außenbereich nur angedeutet: Rasen, Pflaster, Terrasse, Straße; zählt nicht zum Bildausschnitt
+  for (const g of fl.ground) {
+    if (num(g.height, 0) > 0) continue;
+    const kind = ['lawn', 'paving', 'terrace', 'street', 'bed'].includes(g.kind) ? g.kind : 'paving';
+    under.push(`<polygon class="gd gd-${kind}" points="${pts(polyOf(g, 'ground').map(([x, y]) => P(x, y)))}"/>`);
+  }
   under.push(`<polygon class="sh" points="${pts([[0.12, 0.25], [w + 0.18, 0.25], [w + 0.18, d + 0.2], [0.12, d + 0.2]].map(([x, y]) => P(x, y)))}"/>`);
   const holes = fl.holes.map((h, i) => h.map((p) => pair(p, `holes[${i}]`)));
   for (const h of holes) under.push(`<polygon class="hole" points="${pts(h.map(([x, y]) => P(x, y)))}"/>`);
@@ -381,6 +388,10 @@ export function floorLayers(fl, view = DEFAULT_VIEW) {
     const z1 = num(st.z1, 0);
     if (z1 <= 0) continue;
     sc.prism(polyOf(st, 'stairs'), num(st.z0, 0), Math.min(z1, H + 0.01), 'st');
+  }
+  for (const g of fl.ground) {
+    const hgt = num(g.height, 0);
+    if (hgt > 0) sc.prism(polyOf(g, 'ground'), 0, Math.min(hgt, H), 'ob');
   }
   for (const fu of fl.furniture) sc.prism(polyOf(fu, 'furniture'), 0, Math.min(num(fu.height, 0.9), H + 0.2), 'fu');
   for (const mk of fl.marks) {

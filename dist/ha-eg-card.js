@@ -83,6 +83,7 @@ function normalizeFloor(fl, i) {
     walls: list('walls'),
     furniture: list('furniture'),
     marks: list('marks'),
+    ground: list('ground'),
     stairs,
     holes: list('holes'),
     rooms: list('rooms'),
@@ -353,6 +354,12 @@ function floorLayers(fl, view = DEFAULT_VIEW) {
   const { P } = pr;
   const { w, d, t } = fl;
   const under = [];
+  // Außenbereich nur angedeutet: Rasen, Pflaster, Terrasse, Straße; zählt nicht zum Bildausschnitt
+  for (const g of fl.ground) {
+    if (num(g.height, 0) > 0) continue;
+    const kind = ['lawn', 'paving', 'terrace', 'street', 'bed'].includes(g.kind) ? g.kind : 'paving';
+    under.push(`<polygon class="gd gd-${kind}" points="${pts(polyOf(g, 'ground').map(([x, y]) => P(x, y)))}"/>`);
+  }
   under.push(`<polygon class="sh" points="${pts([[0.12, 0.25], [w + 0.18, 0.25], [w + 0.18, d + 0.2], [0.12, d + 0.2]].map(([x, y]) => P(x, y)))}"/>`);
   const holes = fl.holes.map((h, i) => h.map((p) => pair(p, `holes[${i}]`)));
   for (const h of holes) under.push(`<polygon class="hole" points="${pts(h.map(([x, y]) => P(x, y)))}"/>`);
@@ -383,6 +390,10 @@ function floorLayers(fl, view = DEFAULT_VIEW) {
     const z1 = num(st.z1, 0);
     if (z1 <= 0) continue;
     sc.prism(polyOf(st, 'stairs'), num(st.z0, 0), Math.min(z1, H + 0.01), 'st');
+  }
+  for (const g of fl.ground) {
+    const hgt = num(g.height, 0);
+    if (hgt > 0) sc.prism(polyOf(g, 'ground'), 0, Math.min(hgt, H), 'ob');
   }
   for (const fu of fl.furniture) sc.prism(polyOf(fu, 'furniture'), 0, Math.min(num(fu.height, 0.9), H + 0.2), 'fu');
   for (const mk of fl.marks) {
@@ -754,7 +765,7 @@ function overview(floors, states, now, opts = {}) {
 }
 
 
-const VERSION = '0.1.1';
+const VERSION = '0.1.2';
 const DESIGN_W = 1280;
 const DESIGN_H = 1024;
 
@@ -791,10 +802,12 @@ const STYLE = `
   --bg:#F2F4F6;--card:#FFFFFF;--inner:#EEF1F4;--line:#D9DFE5;--text:#16202A;--muted:#55626E;--border:#B5C0CA;
   --accent:#F2B544;--good:#1E9E7A;--warn:#C98A00;--bad:#D64545;--motion:#E07B39;--ring:#7C4DDB;
   --light:#E0A800;--off:#9AA3AD;--panel:#4A525C;
-  --fl:#F4F6F8;--wt:#2A3038;--wf:#8A939D;--ws:#A9B1BA;--gl:#9AA4AE;--fut:#D6DBE0;--fuf:#B8BFC6;--stt:#E9ECEF;--stf:#D5D9DE;--hole:#D5D9DE;--sh:rgba(20,30,40,.10)}
+  --fl:#F4F6F8;--wt:#2A3038;--wf:#8A939D;--ws:#A9B1BA;--gl:#9AA4AE;--fut:#D6DBE0;--fuf:#B8BFC6;--stt:#E9ECEF;--stf:#D5D9DE;--hole:#D5D9DE;--sh:rgba(20,30,40,.10);
+  --lawn:#EAEEE8;--bed:#E1E7DE;--pave:#ECEEF0;--street:#E2E5E8;--obt:#E6E9EC;--obf:#CBD1D7}
 :host([data-theme="dark"]){--bg:#0F1418;--card:#182028;--inner:#1F2933;--line:#26313B;--text:#E8EEF2;--muted:#9AA8B4;--border:#33414D;
   --good:#5FD4B1;--warn:#F2B544;--bad:#FF6B6B;--motion:#FF9F5A;--ring:#B49CFF;--light:#FFD43B;--off:#6B7682;--panel:#CFD6DD;
-  --fl:#222B34;--wt:#E3E8ED;--wf:#4B5560;--ws:#5D6873;--gl:#56636F;--fut:#55616D;--fuf:#3A4450;--stt:#4A5560;--stf:#2F3842;--hole:#2F3842;--sh:rgba(0,0,0,.35)}
+  --fl:#222B34;--wt:#E3E8ED;--wf:#4B5560;--ws:#5D6873;--gl:#56636F;--fut:#55616D;--fuf:#3A4450;--stt:#4A5560;--stf:#2F3842;--hole:#2F3842;--sh:rgba(0,0,0,.35);
+  --lawn:#1C2420;--bed:#1F2823;--pave:#1E262E;--street:#141A20;--obt:#2A333C;--obf:#222A32}
 *{box-sizing:border-box}
 .stage{position:absolute;left:0;top:0;width:${DESIGN_W}px;height:${DESIGN_H}px;transform-origin:0 0;padding:16px;display:grid;gap:12px;
   grid-template-rows:112px minmax(0,1fr);background:var(--bg);color:var(--text);font-size:13px;line-height:1.3}
@@ -848,6 +861,9 @@ button.tab.on{background:var(--text);color:var(--card);border-color:var(--text)}
 .gt,.gf,.gs{fill:var(--gl);opacity:.55}
 .fut{fill:var(--fut);stroke:var(--wf);stroke-width:.01}.fuf,.fus{fill:var(--fuf);stroke:var(--wf);stroke-width:.008}
 .stt{fill:var(--stt);stroke:var(--wf);stroke-width:.01}.stf,.sts{fill:var(--stf);stroke:var(--wf);stroke-width:.008}
+.gd{stroke:none}
+.gd-lawn{fill:var(--lawn)}.gd-bed{fill:var(--bed)}.gd-paving{fill:var(--pave)}.gd-terrace{fill:var(--pave);stroke:var(--line);stroke-width:.015}.gd-street{fill:var(--street)}
+.obt{fill:var(--obt);stroke:var(--line);stroke-width:.012}.obf,.obs{fill:var(--obf)}
 .mk{fill:none;stroke:var(--wf);stroke-width:.02}.mkf{fill:var(--stf);stroke:var(--wf);stroke-width:.015}
 .rm{fill:var(--text);font-weight:650;text-anchor:middle}
 .rms{fill:var(--muted);font-weight:500;text-anchor:middle;letter-spacing:.02em}

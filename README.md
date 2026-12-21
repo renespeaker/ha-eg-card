@@ -72,7 +72,7 @@ Alles in Metern, vom Hausplan abgelesen. **x** läuft von links nach rechts, **y
 | `title` | Name des Hauses in der Übersicht | `Haus` |
 | `height` | Höhe der Karte | ganze Ansicht |
 | `layout` | `tabs` zeigt die Geschosse einzeln mit Reitern (bei mehr als zwei Geschossen automatisch) | nebeneinander |
-| `view.rotate` | Drehung des Grundrisses in Grad | `-15` |
+| `view.rotate` | Drehung des Grundrisses in Grad; negativ zeigt die linke Hausseite, positiv die rechte | `-15` |
 | `view.tilt` | Neigung in Grad | `42` |
 | `view.wall_height` | Schnitthöhe der Wände | `0.8` |
 | `view.pin_height` | Höhe der Nadelköpfe, wenn `z` fehlt | `1.2` |
@@ -100,6 +100,7 @@ Alles in Metern, vom Hausplan abgelesen. **x** läuft von links nach rechts, **y
 | `holes` | Aussparungen im Boden (Treppenauge) als Liste von Punkten |
 | `rooms` | Raumnamen: `name`, `pos`, `small` |
 | `labels` | weitere Beschriftungen: `text`, `pos` |
+| `ground` | Außenbereich, leicht angedeutet: Flächen mit `from`/`to` oder `poly` und `kind` (`lawn` Rasen, `bed` Beet, `paving` Pflaster, `terrace` Terrasse, `street` Straße). Mit `height` wird daraus ein flacher Block (Garage, Gartenhaus). Zählt nicht zur Bildgröße, der Plan bleibt so groß wie ohne. |
 | `markers` | Nadeln, siehe unten |
 
 ### Nadel
