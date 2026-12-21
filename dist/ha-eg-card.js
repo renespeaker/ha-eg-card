@@ -1,0 +1,1418 @@
+/* ha-eg-card – erzeugt aus src/, nicht von Hand ändern */
+(() => {
+// Reine Logik der Grundriss-Karte: Projektion, Zeichnen des Hauses, Zustände der Nadeln, Zusammenfassung.
+// Keine Abhängigkeit vom Browser, damit alles mit node --test geprüft werden kann.
+
+// ---------- Zeit ----------
+
+const pad = (n) => String(n).padStart(2, '0');
+const hhmm = (ms) => {
+  const d = new Date(ms);
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
+const dayStart = (t) => {
+  const d = new Date(t);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+};
+
+/** Uhrzeit mit Tagesangabe: „07:12“, „morgen 06:30“, „gestern 22:40“. */
+function clock(t, now) {
+  if (t === null || t === undefined || t === '') return '';
+  const ms = new Date(t).getTime();
+  if (Number.isNaN(ms)) return '';
+  const days = Math.round((dayStart(ms) - dayStart(now)) / 86400000);
+  if (days === 0) return hhmm(ms);
+  if (days === 1) return `morgen ${hhmm(ms)}`;
+  if (days === -1) return `gestern ${hhmm(ms)}`;
+  const d = new Date(ms);
+  return `${d.getDate()}.${d.getMonth() + 1}. ${hhmm(ms)}`;
+}
+
+/** Abstand zu jetzt: „gerade eben“, „vor 12 Min.“, „vor 3 Std.“, „vor 2 Tagen“. */
+function ago(t, now) {
+  if (t === null || t === undefined) return '';
+  const ms = new Date(t).getTime();
+  if (Number.isNaN(ms)) return '';
+  const min = Math.floor((new Date(now).getTime() - ms) / 60000);
+  if (min < 1) return 'gerade eben';
+  if (min < 60) return `vor ${min} Min.`;
+  const h = Math.floor(min / 60);
+  if (h < 24) return `vor ${h} Std.`;
+  const d = Math.floor(h / 24);
+  return d === 1 ? 'vor 1 Tag' : `vor ${d} Tagen`;
+}
+
+const esc = (s) => String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const f = (v) => {
+  const s = (Math.round(v * 1000) / 1000).toFixed(3).replace(/\.?0+$/, '');
+  return s === '-0' ? '0' : s;
+};
+const num = (v, d) => (Number.isFinite(Number(v)) && v !== null && v !== '' ? Number(v) : d);
+const pair = (v, name) => {
+  if (!Array.isArray(v) || v.length < 2 || !v.slice(0, 2).every((n) => Number.isFinite(Number(n)))) throw new Error(`ha-eg-card: "${name}" braucht [x, y] in Metern`);
+  return [Number(v[0]), Number(v[1])];
+};
+
+// ---------- Konfiguration ----------
+
+const DEFAULT_VIEW = { rotate: -15, tilt: 42, wall_height: 0.8, pin_height: 1.2, text: 1 };
+
+/** Prüft und vervollständigt ein Geschoss. Wirft verständliche Fehler, damit HA sie in der Karte zeigt. */
+function normalizeFloor(fl, i) {
+  if (!fl || typeof fl !== 'object') throw new Error(`ha-eg-card: Geschoss ${i + 1} fehlt`);
+  const [w, d] = pair(fl.size, `floors[${i}].size`);
+  const t = num(fl.wall, 0.3);
+  const list = (k) => {
+    if (fl[k] === undefined || fl[k] === null) return [];
+    if (!Array.isArray(fl[k])) throw new Error(`ha-eg-card: "floors[${i}].${k}" muss eine Liste sein`);
+    return fl[k];
+  };
+  const stairs = list('stairs').flatMap((st, j) => (st && st.steps ? straightStair(st, `floors[${i}].stairs[${j}]`) : [st]));
+  const markers = list('markers').map((m, j) => {
+    if (!m || typeof m !== 'object') throw new Error(`ha-eg-card: Nadel ${j + 1} in Geschoss ${i + 1} fehlt`);
+    return { ...m, pos: pair(m.pos, `floors[${i}].markers[${j}].pos`) };
+  });
+  return {
+    name: fl.name || `Geschoss ${i + 1}`,
+    title: fl.title || fl.name || `Geschoss ${i + 1}`,
+    w,
+    d,
+    t,
+    openings: list('openings'),
+    walls: list('walls'),
+    furniture: list('furniture'),
+    marks: list('marks'),
+    stairs,
+    holes: list('holes'),
+    rooms: list('rooms'),
+    labels: list('labels'),
+    markers,
+  };
+}
+
+/**
+ * Gerade Treppe aus einer Zeile: { from, to, steps, rise, up: back|front|left|right, start }.
+ * `up` ist die Richtung, in die es hinaufgeht; `start` die Höhe des Fußbodens (im OG z. B. -2.9, dann liegt sie im Treppenauge).
+ */
+function straightStair(st, name = 'stairs') {
+  const [x0, y0, x1, y1] = rect(st.from, st.to);
+  const n = Math.max(1, Math.round(num(st.steps, 14)));
+  const rise = num(st.rise, 0.19);
+  const z = num(st.start, 0);
+  const up = st.up || 'back';
+  if (!['back', 'front', 'left', 'right'].includes(up)) throw new Error(`ha-eg-card: "${name}.up" muss back, front, left oder right sein`);
+  const out = [];
+  for (let k = 0; k < n; k++) {
+    const a = k / n;
+    const b = (k + 1) / n;
+    let q;
+    if (up === 'back') q = [x0, y1 - b * (y1 - y0), x1, y1 - a * (y1 - y0)];
+    else if (up === 'front') q = [x0, y0 + a * (y1 - y0), x1, y0 + b * (y1 - y0)];
+    else if (up === 'left') q = [x1 - b * (x1 - x0), y0, x1 - a * (x1 - x0), y1];
+    else q = [x0 + a * (x1 - x0), y0, x0 + b * (x1 - x0), y1];
+    const rd = (v) => Math.round(v * 10000) / 10000;
+    out.push({ from: [rd(q[0]), rd(q[1])], to: [rd(q[2]), rd(q[3])], z0: rd(z + k * rise), z1: rd(z + (k + 1) * rise) });
+  }
+  return out;
+}
+
+function normalizeConfig(config) {
+  if (!config || !Array.isArray(config.floors) || !config.floors.length) {
+    throw new Error('ha-eg-card: "floors" braucht mindestens ein Geschoss (name, size, walls, markers), siehe README');
+  }
+  const view = { ...DEFAULT_VIEW, ...(config.view || {}) };
+  return {
+    theme: 'light',
+    title: 'Haus',
+    hold_ms: 500,
+    menu_close_s: 20,
+    recent_s: 300,
+    ...config,
+    view,
+    floors: config.floors.map(normalizeFloor),
+  };
+}
+
+// ---------- Projektion ----------
+
+/**
+ * Schräge Puppenhaus-Ansicht: Grundriss um `rotate` Grad um die Hausmitte drehen und um `tilt` Grad kippen.
+ * Plan-Koordinaten in Metern: x nach rechts, y nach vorn (zum Betrachter), z nach oben.
+ */
+function projection(w, d, view = DEFAULT_VIEW) {
+  const rot = (num(view.rotate, -15) * Math.PI) / 180;
+  const tilt = (num(view.tilt, 42) * Math.PI) / 180;
+  const cr = Math.cos(rot);
+  const sr = Math.sin(rot);
+  const ct = Math.cos(tilt);
+  const st = Math.sin(tilt);
+  const cx = w / 2;
+  const cy = d / 2;
+  const R = (x, y) => {
+    const dx = x - cx;
+    const dy = y - cy;
+    return [dx * cr - dy * sr, dx * sr + dy * cr];
+  };
+  const P = (x, y, z = 0) => {
+    const [a, b] = R(x, y);
+    return [a, b * ct - z * st];
+  };
+  /** Zeigt eine Fläche mit dieser Außennormale (im Plan) zum Betrachter? */
+  const facing = (nx, ny) => nx * sr + ny * cr > 1e-9;
+  return { R, P, facing, ct, st };
+}
+
+const pts = (list) => list.map(([a, b]) => `${f(a)},${f(b)}`).join(' ');
+
+/** Sammelt Körper und zeichnet sie von hinten nach vorn (Maleralgorithmus). */
+class Scene {
+  constructor(pr) {
+    this.pr = pr;
+    this.items = [];
+  }
+
+  prism(poly, z0, z1, cls, key) {
+    const { P, R, facing } = this.pr;
+    const n = poly.length;
+    let area = 0;
+    for (let i = 0; i < n; i++) area += poly[i][0] * poly[(i + 1) % n][1] - poly[(i + 1) % n][0] * poly[i][1];
+    const sgn = area > 0 ? 1 : -1;
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      const [x0, y0] = poly[i];
+      const [x1, y1] = poly[(i + 1) % n];
+      const nx = (y1 - y0) * sgn;
+      const ny = -(x1 - x0) * sgn;
+      if (!facing(nx, ny)) continue;
+      const face = Math.abs(nx) < 1e-9 ? 'f' : 's';
+      out.push(`<polygon class="${cls}${face}" points="${pts([P(x0, y0, z0), P(x1, y1, z0), P(x1, y1, z1), P(x0, y0, z1)])}"/>`);
+    }
+    out.push(`<polygon class="${cls}t" points="${pts(poly.map(([x, y]) => P(x, y, z1)))}"/>`);
+    const k = key || [Math.max(...poly.map(([x, y]) => R(x, y)[1])), z1];
+    this.items.push([k, out.join('')]);
+  }
+
+  box(x0, y0, x1, y1, z0, z1, cls, key) {
+    if (x1 - x0 < 1e-6 || y1 - y0 < 1e-6 || z1 - z0 < 1e-6) return;
+    this.prism([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], z0, z1, cls, key);
+  }
+
+  raw(key, svg) {
+    this.items.push([key, svg]);
+  }
+
+  render() {
+    return this.items
+      .slice()
+      .sort((a, b) => a[0][0] - b[0][0] || a[0][1] - b[0][1])
+      .map((i) => i[1])
+      .join('');
+  }
+}
+
+const rect = (a, b) => {
+  const [x0, y0] = pair(a, 'from');
+  const [x1, y1] = pair(b, 'to');
+  return [Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1)];
+};
+
+/** Außenwände, Fenster und Türen. Seiten: back (y = 0, hinten), front (y = Tiefe, vorn), left, right. */
+function outerWalls(sc, fl, H) {
+  const { w, d, t } = fl;
+  const by = { front: [], back: [], left: [], right: [] };
+  for (const o of fl.openings) {
+    if (!by[o.side]) throw new Error(`ha-eg-card: Öffnung mit unbekannter Seite "${o.side}" (front, back, left, right)`);
+    by[o.side].push(o);
+  }
+  for (const side of Object.keys(by)) {
+    const ops = by[side].slice().sort((a, b) => num(a.from, 0) - num(b.from, 0));
+    const horiz = side === 'front' || side === 'back';
+    const lo = horiz ? 0 : t;
+    const hi = horiz ? w : d - t;
+    const seg = (a, b, z0, z1, cls = 'w', inset = null) => {
+      if (horiz) {
+        const y0 = side === 'front' ? d - t : 0;
+        const [p, q] = inset ? [y0 + inset[0], y0 + inset[1]] : [y0, y0 + t];
+        sc.box(a, p, b, q, z0, z1, cls);
+      } else {
+        const x0 = side === 'right' ? w - t : 0;
+        const [p, q] = inset ? [x0 + inset[0], x0 + inset[1]] : [x0, x0 + t];
+        sc.box(p, a, q, b, z0, z1, cls);
+      }
+    };
+    let a = lo;
+    for (const o of ops) {
+      const oa = num(o.from, 0);
+      const ob = num(o.to, oa);
+      seg(a, oa, 0, H);
+      const glass = [t * 0.4, t * 0.57];
+      if (o.type === 'glass') {
+        seg(oa, ob, 0, 0.02);
+        seg(oa, ob, 0, H, 'g', glass);
+      } else if (o.type !== 'door') {
+        const sill = Math.min(num(o.sill, 0.85), H);
+        seg(oa, ob, 0, sill);
+        if (sill < H) seg(oa, ob, sill, H, 'g', glass);
+      }
+      a = ob;
+    }
+    seg(a, hi, 0, H);
+  }
+}
+
+function innerWalls(sc, fl, H) {
+  const { w, d, t } = fl;
+  for (const wd of fl.walls) {
+    let [x0, y0, x1, y1] = rect(wd.from, wd.to);
+    x0 = Math.max(x0, t);
+    x1 = Math.min(x1, w - t);
+    y0 = Math.max(y0, t);
+    y1 = Math.min(y1, d - t);
+    const hh = Math.min(num(wd.height, H), H + 0.3);
+    const along = x1 - x0 >= y1 - y0;
+    let a = along ? x0 : y0;
+    const gaps = (wd.gaps || []).slice().sort((p, q) => p[0] - q[0]);
+    for (const [ga, gb] of gaps) {
+      if (along) sc.box(a, y0, ga, y1, 0, hh, 'w');
+      else sc.box(x0, a, x1, ga, 0, hh, 'w');
+      a = gb;
+    }
+    if (along) sc.box(a, y0, x1, y1, 0, hh, 'w');
+    else sc.box(x0, a, x1, y1, 0, hh, 'w');
+  }
+}
+
+const polyOf = (item, name) => {
+  if (Array.isArray(item.poly)) return item.poly.map((p) => pair(p, `${name}.poly`));
+  const [x0, y0, x1, y1] = rect(item.from, item.to);
+  return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+};
+
+/** Wo die Nadel steht und wie weit Beschriftungen ragen, damit der Bildausschnitt alles fasst. */
+function extentPoints(fl, pr, view) {
+  const H = num(view.wall_height, 0.8);
+  const s = num(view.text, 1);
+  const out = [];
+  for (const x of [0, fl.w]) for (const y of [0, fl.d]) for (const z of [0, H]) out.push(pr.P(x, y, z));
+  for (const m of fl.markers) {
+    const z = num(m.z, num(view.pin_height, 1.2));
+    const [X, Y] = pr.P(m.pos[0], m.pos[1], z);
+    const label = String(m.name || '');
+    const tw = (label.length * 0.3 * 0.56 + 0.45) * s;
+    out.push([X - 0.5, Y - 0.5], [X + 0.5, Y + 0.55]);
+    out.push(m.anchor === 'left' ? [X - tw, Y] : [X + tw, Y]);
+    out.push(pr.P(m.pos[0], m.pos[1], 0));
+    if (m.cone) {
+      const c = m.cone;
+      const L = num(c.length, 3);
+      const dir = num(c.direction, 0);
+      const sp = num(c.spread, 60);
+      for (const a of [dir - sp / 2, dir, dir + sp / 2]) {
+        const r = (a * Math.PI) / 180;
+        out.push(pr.P(m.pos[0] + L * Math.cos(r), m.pos[1] + L * Math.sin(r), 0));
+      }
+    }
+  }
+  for (const l of [...fl.rooms, ...fl.labels]) {
+    const [x, y] = pair(l.pos, 'rooms.pos');
+    const [X, Y] = pr.P(x, y, 0);
+    const tw = String(l.name || l.text || '').length * 0.38 * 0.3 * s;
+    out.push([X - tw, Y - 0.3], [X + tw, Y + 0.1]);
+  }
+  return out;
+}
+
+/** Gemeinsamer Bildausschnitt für alle Geschosse, damit beide gleich groß erscheinen. */
+function viewBox(floors, view = DEFAULT_VIEW, margin = 0.25) {
+  let x0 = Infinity;
+  let y0 = Infinity;
+  let x1 = -Infinity;
+  let y1 = -Infinity;
+  for (const fl of floors) {
+    const pr = projection(fl.w, fl.d, view);
+    for (const [x, y] of extentPoints(fl, pr, view)) {
+      x0 = Math.min(x0, x);
+      y0 = Math.min(y0, y);
+      x1 = Math.max(x1, x);
+      y1 = Math.max(y1, y);
+    }
+  }
+  return [x0 - margin, y0 - margin, x1 - x0 + 2 * margin, y1 - y0 + 2 * margin].map((v) => Number(f(v)));
+}
+
+/**
+ * Feste Ebene eines Geschosses: Boden, Treppe, Möbel, Wände, Raumnamen.
+ * Farben kommen über CSS-Klassen, damit hell/dunkel ohne Neuzeichnen wechselt.
+ * Liefert { under, scene, labels }: `under` liegt unter den Lichtschein- und Sichtkegel-Ebenen.
+ */
+function floorLayers(fl, view = DEFAULT_VIEW) {
+  const H = num(view.wall_height, 0.8);
+  const s = num(view.text, 1);
+  const pr = projection(fl.w, fl.d, view);
+  const { P } = pr;
+  const { w, d, t } = fl;
+  const under = [];
+  under.push(`<polygon class="sh" points="${pts([[0.12, 0.25], [w + 0.18, 0.25], [w + 0.18, d + 0.2], [0.12, d + 0.2]].map(([x, y]) => P(x, y)))}"/>`);
+  const holes = fl.holes.map((h, i) => h.map((p) => pair(p, `holes[${i}]`)));
+  for (const h of holes) under.push(`<polygon class="hole" points="${pts(h.map(([x, y]) => P(x, y)))}"/>`);
+  // Treppenstufen unterhalb des Bodens (im Treppenauge) nur als Umriss
+  for (const st of fl.stairs) {
+    if (num(st.z1, 0) > 0) continue;
+    under.push(`<polygon class="stl" points="${pts(polyOf(st, 'stairs').map(([x, y]) => P(x, y)))}"/>`);
+  }
+  const ring = (list) => `M${list.map(([x, y]) => P(x, y)).map(([a, b]) => `${f(a)},${f(b)}`).join(' L')}Z`;
+  let floor = ring([[t, t], [w - t, t], [w - t, d - t], [t, d - t]]);
+  for (const h of holes) floor += ` ${ring(h)}`;
+  under.push(`<path class="fl" fill-rule="evenodd" d="${floor}"/>`);
+  for (const o of fl.openings) {
+    if (o.type !== 'door' && o.type !== 'glass') continue;
+    const a = num(o.from, 0);
+    const b = num(o.to, a);
+    const q = {
+      front: [[a, d - t], [b, d - t], [b, d], [a, d]],
+      back: [[a, 0], [b, 0], [b, t], [a, t]],
+      left: [[0, a], [t, a], [t, b], [0, b]],
+      right: [[w - t, a], [w, a], [w, b], [w - t, b]],
+    }[o.side];
+    if (q) under.push(`<polygon class="fl" points="${pts(q.map(([x, y]) => P(x, y)))}"/>`);
+  }
+
+  const sc = new Scene(pr);
+  for (const st of fl.stairs) {
+    const z1 = num(st.z1, 0);
+    if (z1 <= 0) continue;
+    sc.prism(polyOf(st, 'stairs'), num(st.z0, 0), Math.min(z1, H + 0.01), 'st');
+  }
+  for (const fu of fl.furniture) sc.prism(polyOf(fu, 'furniture'), 0, Math.min(num(fu.height, 0.9), H + 0.2), 'fu');
+  for (const mk of fl.marks) {
+    const z = num(mk.z, 0.92);
+    const poly = polyOf(mk, 'marks').map(([x, y]) => P(x, y, z));
+    const [R0] = [Math.max(...polyOf(mk, 'marks').map(([x, y]) => pr.R(x, y)[1]))];
+    sc.raw([R0, z + 0.001], `<polygon class="${mk.fill ? 'mkf' : 'mk'}" points="${pts(poly)}"/>`);
+  }
+  outerWalls(sc, fl, H);
+  innerWalls(sc, fl, H);
+
+  const labels = [];
+  for (const r of fl.rooms) {
+    const [x, y] = pair(r.pos, 'rooms.pos');
+    const [X, Y] = P(x, y);
+    labels.push(`<text class="${r.small ? 'rms' : 'rm'}" x="${f(X)}" y="${f(Y)}" font-size="${f((r.small ? 0.26 : 0.38) * s)}">${esc(r.name)}</text>`);
+  }
+  for (const l of fl.labels) {
+    const [x, y] = pair(l.pos, 'labels.pos');
+    const [X, Y] = P(x, y);
+    labels.push(`<text class="rms" x="${f(X)}" y="${f(Y)}" font-size="${f(0.26 * s)}">${esc(l.text || l.name)}</text>`);
+  }
+  return { under: under.join(''), scene: sc.render(), labels: labels.join('') };
+}
+
+// ---------- Nadeln: Art und Zustand ----------
+
+const MOTION = ['motion', 'occupancy', 'presence', 'moving'];
+const OPENING = ['door', 'window', 'garage_door', 'opening'];
+
+/** Welche Art Nadel? light | switch | cover | motion | opening | bell | appliance | info */
+function markerType(m, st) {
+  if (m.type) return m.type;
+  if (!m.entity) return 'info';
+  const domain = String(m.entity).split('.')[0];
+  const dc = st && st.attributes && st.attributes.device_class;
+  if (m.operation || m.progress || m.finish) return 'appliance';
+  if (domain === 'light') return 'light';
+  if (domain === 'cover') return 'cover';
+  if (domain === 'switch' || domain === 'input_boolean' || domain === 'fan') return 'switch';
+  if (domain === 'event' || domain === 'image' || domain === 'camera') return 'bell';
+  if (domain === 'binary_sensor') {
+    if (MOTION.includes(dc)) return 'motion';
+    if (OPENING.includes(dc)) return 'opening';
+  }
+  return 'info';
+}
+
+/** Rollo-Stellung in Prozent offen (100 = ganz offen) oder null. */
+function coverPosition(st) {
+  if (!st) return null;
+  const p = st.attributes && st.attributes.current_position;
+  if (Number.isFinite(Number(p)) && p !== null) return Math.max(0, Math.min(100, Number(p)));
+  if (st.state === 'open') return 100;
+  if (st.state === 'closed') return 0;
+  return null;
+}
+
+/** Ampel-Text einer Status-Entität in einen Farbton übersetzen. */
+function statusTone(state) {
+  const s = String(state || '').toLowerCase();
+  if (/^(ok|gut|grün|gruen|green|good|on|online|connected|home|normal|läuft)$/.test(s)) return 'good';
+  if (/^(warn|warnung|gelb|yellow|warning|achtung)/.test(s)) return 'warn';
+  if (/^(fehler|rot|red|bad|error|problem|offline|off|critical|kritisch|down)/.test(s)) return 'bad';
+  return 'run';
+}
+
+/** Zahl mit Einheit aus einer Entität: „78 %“, „18 W“, „21,5 °C“. */
+function valueText(st) {
+  if (!st || ['unknown', 'unavailable', ''].includes(st.state)) return '';
+  const unit = (st.attributes && st.attributes.unit_of_measurement) || '';
+  const n = Number(st.state);
+  const v = Number.isFinite(n) && st.state !== '' ? (Number.isInteger(n) ? String(n) : n.toFixed(Math.abs(n) < 10 ? 1 : 0)).replace('.', ',') : String(st.state);
+  return unit ? `${v} ${unit}` : v;
+}
+
+const OP = {
+  run: ['run', 'läuft'],
+  delayedstart: ['run', 'startet später'],
+  pause: ['warn', 'Pause'],
+  finished: ['good', 'fertig'],
+  actionrequired: ['bad', 'bitte nachsehen'],
+  error: ['bad', 'Störung'],
+  aborting: ['warn', 'bricht ab'],
+};
+
+/**
+ * Zustand einer Nadel aus den HA-Zuständen.
+ * Liefert { type, tone, active, pulse, sub, bar (0..1 geschlossen), ring (0..1), missing, off }.
+ * Farbtöne: off grau, light gelb, motion orange, good grün (zu/ok), bad rot (offen/Störung), warn, run (Textfarbe, läuft), ring violett, panel neutral.
+ */
+function markerState(m, states, now, opts = {}) {
+  const recent = num(opts.recent_s, 300) * 1000;
+  const st = m.entity ? states[m.entity] : null;
+  const type = markerType(m, st);
+  const nowMs = new Date(now).getTime();
+  const r = { type, tone: 'off', active: false, pulse: false, sub: '', bar: null, ring: null, missing: false };
+  const val = m.value ? valueText(states[m.value]) : '';
+  if (!m.entity) {
+    r.tone = m.status ? statusTone(states[m.status] && states[m.status].state) : m.tone || 'panel';
+    r.sub = val;
+    return r;
+  }
+  if (!st) {
+    r.missing = true;
+    r.sub = 'fehlt';
+    return r;
+  }
+  if (st.state === 'unavailable' || (st.state === 'unknown' && type !== 'bell')) {
+    r.missing = true;
+    r.sub = 'nicht erreichbar';
+    return r;
+  }
+  const on = st.state === 'on';
+  switch (type) {
+    case 'light': {
+      if (on) {
+        r.tone = 'light';
+        r.active = true;
+        const b = st.attributes && st.attributes.brightness;
+        const parts = ['an'];
+        if (Number.isFinite(Number(b)) && b !== null && st.attributes.color_mode !== 'onoff') parts.push(`${Math.round((Number(b) / 255) * 100)} %`);
+        if (val) parts.push(val);
+        r.sub = parts.join(' · ');
+      }
+      break;
+    }
+    case 'switch':
+      if (on) {
+        r.tone = 'run';
+        r.active = true;
+        r.sub = ['an', val].filter(Boolean).join(' · ');
+      }
+      break;
+    case 'cover': {
+      const pos = coverPosition(st);
+      if (pos !== null) r.bar = 1 - pos / 100;
+      if (st.state === 'opening' || st.state === 'closing') {
+        r.tone = 'run';
+        r.pulse = true;
+        r.sub = st.state === 'opening' ? 'fährt hoch' : 'fährt runter';
+      } else if (pos !== null && pos < 100) {
+        r.tone = 'run';
+        r.sub = pos === 0 ? 'zu' : `${Math.round(pos)} % offen`;
+      }
+      break;
+    }
+    case 'motion': {
+      const since = nowMs - new Date(st.last_changed).getTime();
+      if (on) {
+        r.tone = 'motion';
+        r.active = true;
+        r.pulse = true;
+        r.sub = 'Bewegung';
+      } else if (since < recent) {
+        r.tone = 'motion';
+        r.sub = ago(st.last_changed, now);
+      }
+      break;
+    }
+    case 'opening':
+      r.tone = on ? 'bad' : 'good';
+      r.active = on;
+      r.sub = on ? 'offen' : '';
+      break;
+    case 'bell': {
+      const t = new Date(st.state).getTime();
+      const at = Number.isNaN(t) ? new Date(st.last_changed).getTime() : t;
+      if (Number.isFinite(at) && nowMs - at < recent && nowMs - at >= -60000) {
+        r.tone = 'ring';
+        r.active = true;
+        r.pulse = true;
+        r.sub = ago(at, now);
+      }
+      break;
+    }
+    case 'appliance': {
+      const op = m.operation && states[m.operation] ? String(states[m.operation].state).toLowerCase() : '';
+      const known = OP[op.replace(/^.*\./, '')];
+      const prog = m.progress && states[m.progress] ? Number(states[m.progress].state) : NaN;
+      const fin = m.finish && states[m.finish] ? states[m.finish].state : null;
+      const running = known ? known[0] === 'run' : Number.isFinite(prog) && prog > 0 && prog < 100;
+      if (known) {
+        r.tone = known[0];
+        r.sub = known[1];
+      } else if (on) {
+        r.tone = 'run';
+        r.sub = 'an';
+      }
+      if (running) {
+        r.tone = 'run';
+        r.active = true;
+        if (Number.isFinite(prog)) r.ring = Math.max(0, Math.min(1, prog / 100));
+        const c = clock(fin, now);
+        if (c && new Date(fin).getTime() > nowMs) r.sub = `fertig ${c}`;
+        else if (Number.isFinite(prog)) r.sub = `läuft · ${Math.round(prog)} %`;
+      }
+      if (val) r.sub = [r.sub, val].filter(Boolean).join(' · ');
+      break;
+    }
+    default: {
+      r.tone = m.status ? statusTone(states[m.status] && states[m.status].state) : m.tone || 'run';
+      r.sub = val || (m.show_state ? valueText(st) : '');
+    }
+  }
+  if (type !== 'info' && type !== 'appliance' && m.status) r.tone = statusTone(states[m.status] && states[m.status].state);
+  return r;
+}
+
+/** Was passiert beim Antippen? toggle | menu | navigate | more-info | none */
+function tapAction(m, type) {
+  if (m.tap) return m.tap;
+  if (m.navigation_path) return 'navigate';
+  if (type === 'light') return 'toggle';
+  if (type === 'cover') return 'menu';
+  if (!m.entity) return 'none';
+  return 'more-info';
+}
+
+// ---------- Nadeln zeichnen ----------
+
+/** Pfad eines Symbols nach Name oder mdi-Name, sonst null. */
+function iconPath(name) {
+  const i = String(name || '');
+  return ICONS[i] || ICONS[MDI[i]] || null;
+}
+
+/** Kleine Symbole (24er-Raster), als Pfad in der Nadel. */
+const ICONS = {
+  bulb: 'M12 2a7 7 0 0 0-4 12.7V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.3A7 7 0 0 0 12 2zM9 21a1 1 0 0 0 1 1h4a1 1 0 0 0 1-1v-1H9z',
+  blinds: 'M3 3h18v2H3zm2 3h14v2.5H5zm0 3.5h14V12H5zm0 3.5h14v2.5H5zm0 3.5h14V19H5zM11 19.5h2V22h-2z',
+  camera: 'M17 10.5V7a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-3.5l4 4v-11z',
+  walk: 'M13.5 5.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM9.8 8.9 7 23h2.1l1.8-8 2.1 2v6h2v-7.5l-2.1-2 .6-3A7.3 7.3 0 0 0 19 13v-2a5 5 0 0 1-4.3-2.4l-1-1.6a2 2 0 0 0-2.5-.8L6 8.3V13h2V9.6z',
+  door: 'M8 3h8a2 2 0 0 1 2 2v16H6V5a2 2 0 0 1 2-2zm7 9a1 1 0 1 0 0 2 1 1 0 0 0 0-2zM4 21h16v1H4z',
+  window: 'M4 3h16v18H4zm2 2v6h5V5zm7 0v6h5V5zm-7 8v6h5v-6zm7 0v6h5v-6z',
+  washer: 'M5 2h14a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1zm1 2v2h2V4zm4 0v2h2V4zm2 5a5 5 0 1 0 0 10 5 5 0 0 0 0-10z',
+  dishwasher: 'M5 2h14a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1zm1 2v3h12V4zm0 5v11h12V9zm2 2h8v2H8z',
+  stove: 'M3 4h18v16H3zm5 2.5a3 3 0 1 0 0 6 3 3 0 0 0 0-6zm8 0a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM8 14a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm8 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4z',
+  oven: 'M4 2h16v20H4zm2 2v2h12V4zm0 4v12h12V8zm2 2h8v8H8z',
+  server: 'M4 3h16v7H4zm0 9h16v7H4zm2-7v3h3V5zm0 9v3h3v-3zm4 7h4v2h-4z',
+  battery: 'M9 2h6v2h2a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h2zm-1 9v9h8v-9z',
+  tablet: 'M5 3h14a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zm1 2v13h12V5z',
+  bell: 'M12 22a2 2 0 0 0 2-2h-4a2 2 0 0 0 2 2zm6-6V11a6 6 0 0 0-5-5.9V4a1 1 0 0 0-2 0v1.1A6 6 0 0 0 6 11v5l-2 2v1h16v-1z',
+  plug: 'M9 2v5H7v5a5 5 0 0 0 4 4.9V22h2v-5.1A5 5 0 0 0 17 12V7h-2V2h-2v5h-2V2z',
+  switch: 'M7 6h10a6 6 0 0 1 0 12H7A6 6 0 0 1 7 6zm10 2.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z',
+  dot: 'M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10z',
+};
+const MDI = {
+  'mdi:lightbulb': 'bulb', 'mdi:lightbulb-outline': 'bulb', 'mdi:ceiling-light': 'bulb', 'mdi:lamp': 'bulb',
+  'mdi:window-shutter': 'blinds', 'mdi:blinds': 'blinds', 'mdi:roller-shade': 'blinds',
+  'mdi:cctv': 'camera', 'mdi:camera': 'camera', 'mdi:video': 'camera', 'mdi:motion-sensor': 'walk', 'mdi:walk': 'walk',
+  'mdi:door': 'door', 'mdi:door-sliding': 'door', 'mdi:window-closed-variant': 'window', 'mdi:window-open-variant': 'window',
+  'mdi:washing-machine': 'washer', 'mdi:tumble-dryer': 'washer', 'mdi:dishwasher': 'dishwasher', 'mdi:stove': 'stove',
+  'mdi:countertop': 'stove', 'mdi:toaster-oven': 'oven', 'mdi:server': 'server', 'mdi:home-assistant': 'server',
+  'mdi:home-battery': 'battery', 'mdi:battery': 'battery', 'mdi:tablet': 'tablet', 'mdi:tablet-dashboard': 'tablet',
+  'mdi:doorbell': 'bell', 'mdi:doorbell-video': 'bell', 'mdi:bell': 'bell', 'mdi:power-plug': 'plug', 'mdi:light-switch': 'switch',
+};
+const TYPE_ICON = { light: 'bulb', switch: 'plug', cover: 'blinds', motion: 'walk', opening: 'door', bell: 'bell', appliance: 'washer', info: 'dot' };
+
+function iconName(m, type) {
+  const i = m.icon ? String(m.icon) : '';
+  if (ICONS[i]) return i;
+  if (MDI[i]) return MDI[i];
+  return TYPE_ICON[type] || 'dot';
+}
+
+/**
+ * Eine Nadel: Schatten am Boden, Stiel, Kopf mit Symbol, Name und Zustand daneben.
+ * `idx` landet in data-pin, damit die Karte Antippen und Halten zuordnen kann.
+ */
+function pinSvg(m, s, pr, view, idx) {
+  const sc = num(view.text, 1);
+  const z = num(m.z, num(view.pin_height, 1.2));
+  const [X, Y] = pr.P(m.pos[0], m.pos[1], z);
+  const [X0, Y0] = pr.P(m.pos[0], m.pos[1], 0);
+  const r = 0.27 * Math.min(sc, 1.2);
+  const left = m.anchor === 'left';
+  const o = [];
+  o.push(`<ellipse class="psh" cx="${f(X0)}" cy="${f(Y0)}" rx="0.13" ry="${f(0.13 * pr.ct)}"/>`);
+  o.push(`<line class="pst" x1="${f(X0)}" y1="${f(Y0)}" x2="${f(X)}" y2="${f(Y - r)}"/>`);
+  if (s.pulse) o.push(`<circle class="ppu" cx="${f(X)}" cy="${f(Y)}" r="${f(r)}"/>`);
+  if (s.active) o.push(`<circle class="phalo" cx="${f(X)}" cy="${f(Y)}" r="${f(r + 0.14)}"/>`);
+  o.push(`<circle class="phd" cx="${f(X)}" cy="${f(Y)}" r="${f(r)}"/>`);
+  const k = (r * 1.25) / 24;
+  o.push(`<path class="pic" fill-rule="evenodd" transform="translate(${f(X - 12 * k)} ${f(Y - 12 * k)}) scale(${f(k * 1000) / 1000})" d="${ICONS[iconName(m, s.type)]}"/>`);
+  let dx = r + 0.1;
+  if (s.ring !== null && s.ring !== undefined) {
+    const rr = r + 0.09;
+    const a = 2 * Math.PI * Math.min(s.ring, 0.999);
+    o.push(`<circle class="prt" cx="${f(X)}" cy="${f(Y)}" r="${f(rr)}"/>`);
+    if (s.ring > 0) o.push(`<path class="prg" d="M${f(X)},${f(Y - rr)} A${f(rr)},${f(rr)} 0 ${s.ring > 0.5 ? 1 : 0} 1 ${f(X + rr * Math.sin(a))},${f(Y - rr * Math.cos(a))}"/>`);
+    dx = rr + 0.1;
+  }
+  if (s.bar !== null && s.bar !== undefined) {
+    const bh = r * 1.7;
+    const bx = left ? X - r - 0.17 : X + r + 0.08;
+    const by = Y - bh / 2;
+    o.push(`<rect class="pbo" x="${f(bx)}" y="${f(by)}" width="0.09" height="${f(bh)}" rx="0.025"/>`);
+    if (s.bar > 0) o.push(`<rect class="pbf" x="${f(bx)}" y="${f(by)}" width="0.09" height="${f(bh * s.bar)}" rx="0.025"/>`);
+    dx = r + 0.25;
+  }
+  const tx = left ? X - dx : X + dx;
+  const name = m.label === false ? '' : typeof m.label === 'string' ? m.label : m.name || '';
+  const anchor = left ? 'end' : 'start';
+  if (name) o.push(`<text class="pnm" x="${f(tx)}" y="${f(Y + (s.sub ? -0.025 : 0.1) * sc)}" text-anchor="${anchor}" font-size="${f(0.3 * sc)}">${esc(name)}</text>`);
+  if (s.sub) o.push(`<text class="psb" x="${f(tx)}" y="${f(Y + 0.26 * sc)}" text-anchor="${anchor}" font-size="${f(0.25 * sc)}">${esc(s.sub)}</text>`);
+  o.push(`<circle class="phit" cx="${f(X)}" cy="${f(Y)}" r="0.55"/>`);
+  return `<g class="pin t-${s.tone}${s.active ? ' on' : ''}${s.missing ? ' miss' : ''}" data-pin="${idx}">${o.join('')}</g>`;
+}
+
+/** Sichtkegel am Boden. direction in Grad im Plan: 0 = nach rechts, 90 = nach vorn (Straße), -90 = nach hinten (Garten). */
+function coneSvg(m, pr, cls) {
+  const c = m.cone || {};
+  const L = num(c.length, 3);
+  const dir = num(c.direction, 0);
+  const sp = num(c.spread, 60);
+  const [x, y] = m.pos;
+  const p = [pr.P(x, y)];
+  for (let i = 0; i <= 16; i++) {
+    const a = ((dir - sp / 2 + (sp * i) / 16) * Math.PI) / 180;
+    p.push(pr.P(x + L * Math.cos(a), y + L * Math.sin(a)));
+  }
+  return `<polygon class="cone ${cls}" points="${pts(p)}"/>`;
+}
+
+/** Lichtschein auf dem Boden eines Raums. glow: [x0, y0, x1, y1] in Metern. */
+function glowSvg(m, pr, id) {
+  const [x0, y0, x1, y1] = m.glow.map(Number);
+  const q = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(([x, y]) => pr.P(x, y));
+  const [cx, cy] = pr.P((x0 + x1) / 2, (y0 + y1) / 2);
+  const rad = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)) * 0.75;
+  return `<radialGradient id="${id}" cx="${f(cx)}" cy="${f(cy)}" r="${f(rad)}" gradientUnits="userSpaceOnUse"><stop offset="0" class="gl0"/><stop offset="1" class="gl1"/></radialGradient><polygon points="${pts(q)}" fill="url(#${id})"/>`;
+}
+
+// ---------- Zusammenfassung für den Kopf ----------
+
+/**
+ * Zählt über alle Geschosse: Lichter an, offene Türen/Fenster, Bewegung, laufende Geräte, Rollos zu.
+ * Liefert auch Titelzeile, Unterzeile und Stufe (good | motion | bad) für das Abzeichen.
+ */
+function overview(floors, states, now, opts = {}) {
+  const res = { lights: [], open: [], motion: [], running: [], covers: 0, coversClosed: 0, missing: 0, ring: [] };
+  for (const fl of floors) {
+    for (const m of fl.markers) {
+      if (m.summary === false) continue;
+      const s = markerState(m, states, now, opts);
+      const name = m.short || m.name || m.entity;
+      if (s.missing && m.entity) res.missing++;
+      if (s.type === 'light' && s.active) res.lights.push(name);
+      if (s.type === 'opening' && s.active) res.open.push(name);
+      if (s.type === 'motion' && s.active) res.motion.push(name);
+      if (s.type === 'bell' && s.active) res.ring.push(name);
+      if (s.type === 'appliance' && s.active) res.running.push(name);
+      if (s.type === 'cover' && !s.missing) {
+        res.covers++;
+        if (s.bar !== null && s.bar > 0.02) res.coversClosed++;
+      }
+    }
+  }
+  const parts = [];
+  if (res.open.length) parts.push(`Offen: ${res.open.join(', ')}`);
+  if (res.motion.length) parts.push(`Bewegung: ${res.motion.join(', ')}`);
+  if (res.lights.length) parts.push(`Licht an: ${res.lights.join(', ')}`);
+  if (res.running.length) parts.push(`Läuft: ${res.running.join(', ')}`);
+  res.level = res.open.length ? 'bad' : res.motion.length || res.ring.length ? 'motion' : 'good';
+  res.headline = res.open.length ? (res.open.length === 1 ? `${res.open[0]} offen` : `${res.open.length} Türen/Fenster offen`) : res.motion.length ? 'Bewegung' : 'Alles zu';
+  res.sub = parts.length ? parts.join(' · ') : 'Keine Lichter an, alles ruhig';
+  return res;
+}
+
+
+const VERSION = '0.1.0';
+const DESIGN_W = 1280;
+const DESIGN_H = 1024;
+
+// ---------- Symbole (Material Design Icons, Pfade vereinfacht) ----------
+
+const svg = (d, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="${d}"/></svg>`;
+const I = {
+  home: 'M12 3 2 12h3v8h5v-6h4v6h5v-8h3z',
+  shield: 'M12 1 3 5v6c0 5.5 3.8 10.7 9 12 5.2-1.3 9-6.5 9-12V5zm-2 16-4-4 1.4-1.4L10 14.2l6.6-6.6L18 9z',
+  alert: 'M12 2 1 21h22zm1 15h-2v-2h2zm0-4h-2V9h2z',
+  walk: 'M13.5 5.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM9.8 8.9 7 23h2.1l1.8-8 2.1 2v6h2v-7.5l-2.1-2 .6-3A7.3 7.3 0 0 0 19 13v-2a5 5 0 0 1-4.3-2.4l-1-1.6a2 2 0 0 0-2.5-.8L6 8.3V13h2V9.6z',
+  close: 'M19 6.4 17.6 5 12 10.6 6.4 5 5 6.4 10.6 12 5 17.6 6.4 19 12 13.4 17.6 19 19 17.6 13.4 12z',
+  up: 'M7 14l5-5 5 5z',
+  down: 'M7 10l5 5 5-5z',
+  stop: 'M7 7h10v10H7z',
+  clock: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16zm-1 3v6l5 3 1-1.7-4-2.3V7z',
+  blinds: 'M3 3h18v2H3zm2 3h14v2.5H5zm0 3.5h14V12H5zm0 3.5h14v2.5H5zm0 3.5h14V19H5zM11 19.5h2V22h-2z',
+  bulb: 'M12 2a7 7 0 0 0-4 12.7V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.3A7 7 0 0 0 12 2zM9 21a1 1 0 0 0 1 1h4a1 1 0 0 0 1-1v-1H9z',
+  door: 'M8 3h8a2 2 0 0 1 2 2v16H6V5a2 2 0 0 1 2-2zm7 9a1 1 0 1 0 0 2 1 1 0 0 0 0-2zM4 21h16v1H4z',
+  grid: 'M3 3h8v8H3zm10 0h8v8h-8zM3 13h8v8H3zm10 0h8v8h-8z',
+  washer: 'M5 2h14a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1zm1 2v2h2V4zm4 0v2h2V4zm2 5a5 5 0 1 0 0 10 5 5 0 0 0 0-10z',
+};
+const ICON_PATH = (m, type) => ICONS[iconName(m, type)];
+const icon = (mdi, fallback) => {
+  const own = iconPath(mdi);
+  if (own) return svg(own);
+  return mdi && String(mdi).startsWith('mdi:') ? `<ha-icon class="ic" icon="${esc(mdi)}"></ha-icon>` : svg(fallback);
+};
+
+// ---------- Aussehen: dieselben Farben, Schrift und Abstände wie die anderen Wall-Panel-Karten ----------
+
+const STYLE = `
+:host{display:block;position:relative;overflow:hidden;box-sizing:border-box;font-family:Inter,Roboto,system-ui,sans-serif;background:var(--bg);
+  --bg:#F2F4F6;--card:#FFFFFF;--inner:#EEF1F4;--line:#D9DFE5;--text:#16202A;--muted:#55626E;--border:#B5C0CA;
+  --accent:#F2B544;--good:#1E9E7A;--warn:#C98A00;--bad:#D64545;--motion:#E07B39;--ring:#7C4DDB;
+  --light:#E0A800;--off:#9AA3AD;--panel:#4A525C;
+  --fl:#F4F6F8;--wt:#2A3038;--wf:#8A939D;--ws:#A9B1BA;--gl:#9AA4AE;--fut:#D6DBE0;--fuf:#B8BFC6;--stt:#E9ECEF;--stf:#D5D9DE;--hole:#D5D9DE;--sh:rgba(20,30,40,.10)}
+:host([data-theme="dark"]){--bg:#0F1418;--card:#182028;--inner:#1F2933;--line:#26313B;--text:#E8EEF2;--muted:#9AA8B4;--border:#33414D;
+  --good:#5FD4B1;--warn:#F2B544;--bad:#FF6B6B;--motion:#FF9F5A;--ring:#B49CFF;--light:#FFD43B;--off:#6B7682;--panel:#CFD6DD;
+  --fl:#222B34;--wt:#E3E8ED;--wf:#4B5560;--ws:#5D6873;--gl:#56636F;--fut:#55616D;--fuf:#3A4450;--stt:#4A5560;--stf:#2F3842;--hole:#2F3842;--sh:rgba(0,0,0,.35)}
+*{box-sizing:border-box}
+.stage{position:absolute;left:0;top:0;width:${DESIGN_W}px;height:${DESIGN_H}px;transform-origin:0 0;padding:16px;display:grid;gap:12px;
+  grid-template-rows:112px minmax(0,1fr);background:var(--bg);color:var(--text);font-size:13px;line-height:1.3}
+.card{background:var(--card);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:10px;min-width:0;min-height:0;overflow:hidden;position:relative}
+h2{margin:0;font-size:11.5px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:8px}
+.hd{display:flex;align-items:center;gap:10px;min-height:22px}
+.hd .r{margin-left:auto;white-space:nowrap;font-size:12.5px;color:var(--muted);display:flex;align-items:center;gap:6px}
+.ic{width:20px;height:20px;fill:currentColor;flex:none;--mdc-icon-size:20px}
+h2 .ic{width:16px;height:16px;--mdc-icon-size:16px}
+.num{font-variant-numeric:tabular-nums}
+.pill{font-size:12px;font-weight:600;padding:3px 9px;border-radius:20px;background:var(--inner);color:var(--muted);display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.pill .ic{width:14px;height:14px;--mdc-icon-size:14px}
+.pill.light{background:color-mix(in srgb,var(--light) 20%,transparent);color:var(--text)}
+.pill.light .ic{color:var(--light)}
+.pill.motion{background:color-mix(in srgb,var(--motion) 18%,transparent);color:var(--motion)}
+.pill.good{background:color-mix(in srgb,var(--good) 16%,transparent);color:var(--good)}
+.pill.bad{background:color-mix(in srgb,var(--bad) 16%,transparent);color:var(--bad)}
+.pill.ring{background:color-mix(in srgb,var(--ring) 16%,transparent);color:var(--ring)}
+button{font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.btn{height:44px;border:1.5px solid var(--border);border-radius:10px;display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:0 16px;font-size:14px;font-weight:600;color:var(--text);background:var(--card);white-space:nowrap}
+.btn.on{background:var(--text);color:var(--card);border-color:var(--text)}
+.btn.done{border-color:var(--good);background:var(--good);color:#fff}
+.btn.fail{border-color:var(--bad);background:var(--bad);color:#fff}
+
+/* Kopf: gleich aufgebaut wie bei den anderen Karten */
+.head{grid-column:1 / -1;flex-direction:row;align-items:center;gap:22px;padding:18px 24px}
+.badge{width:64px;height:64px;border-radius:16px;display:grid;place-items:center;flex:none;background:color-mix(in srgb,var(--good) 15%,transparent);color:var(--good)}
+.badge .ic{width:38px;height:38px}
+.head[data-level="motion"] .badge{background:color-mix(in srgb,var(--motion) 18%,transparent);color:var(--motion)}
+.head[data-level="bad"] .badge{background:color-mix(in srgb,var(--bad) 16%,transparent);color:var(--bad)}
+.ttl{font-size:30px;font-weight:800;letter-spacing:-.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.head[data-level="bad"] .ttl{color:var(--bad)}
+.sub{font-size:14px;color:var(--muted);margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.htxt{min-width:0;flex:1}
+.acts{display:flex;gap:8px;flex:none}
+.today{width:470px;flex:none;background:var(--inner);border-radius:10px;padding:10px 14px;align-self:stretch;display:flex;flex-direction:column;justify-content:center;gap:8px}
+.today h2{font-size:11px}
+.pills{display:flex;gap:6px;flex-wrap:wrap}
+
+/* Grundriss */
+.floors{display:grid;gap:12px;min-height:0;grid-column:1 / -1}
+.fcard{padding:14px 10px 10px}
+.fcard .hd{padding:0 4px}
+.tabs{display:flex;gap:5px}
+button.tab{height:28px;padding:0 11px;border-radius:999px;border:1.5px solid var(--border);background:transparent;font-size:12px;font-weight:600;color:var(--text);white-space:nowrap}
+button.tab.on{background:var(--text);color:var(--card);border-color:var(--text)}
+.plan{flex:1;min-height:0;width:100%;display:block;user-select:none;-webkit-user-select:none;touch-action:manipulation}
+.plan text{paint-order:stroke;stroke:var(--card);stroke-width:.07px;stroke-linejoin:round;font-family:Inter,Roboto,system-ui,sans-serif}
+.sh{fill:var(--sh)}.fl{fill:var(--fl)}.hole{fill:var(--hole)}.stl{fill:none;stroke:var(--wf);stroke-width:.015}
+.wt{fill:var(--wt)}.wf{fill:var(--wf)}.ws{fill:var(--ws)}
+.gt,.gf,.gs{fill:var(--gl);opacity:.55}
+.fut{fill:var(--fut);stroke:var(--wf);stroke-width:.01}.fuf,.fus{fill:var(--fuf);stroke:var(--wf);stroke-width:.008}
+.stt{fill:var(--stt);stroke:var(--wf);stroke-width:.01}.stf,.sts{fill:var(--stf);stroke:var(--wf);stroke-width:.008}
+.mk{fill:none;stroke:var(--wf);stroke-width:.02}.mkf{fill:var(--stf);stroke:var(--wf);stroke-width:.015}
+.rm{fill:var(--text);font-weight:650;text-anchor:middle}
+.rms{fill:var(--muted);font-weight:500;text-anchor:middle;letter-spacing:.02em}
+.cone{fill:var(--motion);fill-opacity:.16;stroke:var(--motion);stroke-opacity:.5;stroke-width:.02}
+.cone.idle{fill:var(--off);fill-opacity:.07;stroke:var(--off);stroke-opacity:.25;stroke-dasharray:.08 .06}
+.gl0{stop-color:var(--light);stop-opacity:.34}.gl1{stop-color:var(--light);stop-opacity:.04}
+
+/* Nadeln */
+.pin{--c:var(--off);cursor:pointer}
+.pin.t-light{--c:var(--light)}.pin.t-motion{--c:var(--motion)}.pin.t-good{--c:var(--good)}.pin.t-bad{--c:var(--bad)}
+.pin.t-warn{--c:var(--warn)}.pin.t-run{--c:var(--text)}.pin.t-ring{--c:var(--ring)}.pin.t-panel{--c:var(--panel)}
+.psh{fill:var(--sh)}
+.pst{stroke:var(--c);stroke-width:.022}
+.phd{fill:var(--card);stroke:var(--c);stroke-width:.04}
+.pic{fill:var(--c)}
+.pin.on .phd{fill:var(--c)}
+.pin.on .pic{fill:var(--card)}
+.phalo{fill:var(--c);opacity:.22}
+.ppu{fill:none;stroke:var(--c);stroke-width:.035;transform-box:fill-box;transform-origin:center;animation:pu 1.6s ease-out infinite}
+@keyframes pu{0%{transform:scale(1);opacity:.7}100%{transform:scale(2.3);opacity:0}}
+.prt{fill:none;stroke:var(--c);stroke-width:.045;opacity:.25}
+.prg{fill:none;stroke:var(--c);stroke-width:.055;stroke-linecap:round}
+.pbo{fill:none;stroke:var(--c);stroke-width:.016}
+.pbf{fill:var(--c)}
+.pnm{fill:var(--text);font-weight:650}
+.psb{fill:var(--c);font-weight:650}
+.pin.t-run .psb,.pin.t-off .psb{fill:var(--muted)}
+.pin.miss .phd{stroke-dasharray:.06 .05}
+.phit{fill:transparent}
+.pin.press .phd{stroke-width:.08}
+
+/* Zentrales Steuermenü */
+.ctlbtn{background:var(--text);color:var(--card);border-color:var(--text)}
+.ctl{width:1220px;height:880px;background:var(--card);border-radius:16px;padding:22px 24px;display:flex;flex-direction:column;gap:16px;box-shadow:0 20px 60px rgba(0,0,0,.35)}
+.ctl .mhd .tabs{margin-left:auto}
+.ctl .mhd .tabs + .x{margin-left:12px}
+.ctl button.tab{height:36px;padding:0 16px;font-size:14px}
+.quick2{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.qk{height:46px}
+.qk[disabled]{opacity:.45}
+.qg{display:flex;align-items:center;gap:6px;background:var(--inner);border-radius:12px;padding:4px 4px 4px 14px}
+.qg > span{font-size:14px;font-weight:600;margin-right:4px}
+.btn.sm{height:38px;padding:0 10px;font-size:13px;gap:4px}
+.btn.sm .ic{width:20px;height:20px}
+.crow{gap:8px}
+.crow .btn.sm{width:34px;padding:0}
+.cols{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr) minmax(0,1fr) minmax(0,1fr);gap:12px}
+.col{background:var(--inner);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:10px;min-height:0}
+.col h2 .cnt{margin-left:auto;font-variant-numeric:tabular-nums}
+.rows{display:flex;flex-direction:column;gap:8px;overflow:auto;min-height:0}
+.none{color:var(--muted);font-size:13px;padding:6px 2px}
+.crow{--c:var(--off);display:flex;align-items:center;gap:10px;background:var(--card);border-radius:10px;padding:8px 10px;min-height:58px;cursor:pointer;user-select:none;-webkit-user-select:none;border:1.5px solid transparent}
+.crow.t-light{--c:var(--light)}.crow.t-motion{--c:var(--motion)}.crow.t-good{--c:var(--good)}.crow.t-bad{--c:var(--bad)}
+.crow.t-warn{--c:var(--warn)}.crow.t-run{--c:var(--text)}.crow.t-ring{--c:var(--ring)}.crow.t-panel{--c:var(--panel)}
+.crow.on{border-color:color-mix(in srgb,var(--c) 55%,transparent)}
+.crow.t-light.on{background:color-mix(in srgb,var(--light) 14%,var(--card))}
+.cic{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;flex:none;border:2px solid var(--c);color:var(--c)}
+.crow.on .cic{background:var(--c);color:var(--card)}
+.crow.miss .cic{border-style:dashed}
+.cic .ic{width:20px;height:20px}
+.cn{flex:1;min-width:0;display:flex;flex-direction:column}
+.cn b{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cn span{font-size:12.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.crow.on .cn span,.crow.t-bad .cn span,.crow.t-motion .cn span{color:var(--c);font-weight:600}
+.crow.t-run .cn span{color:var(--muted)}
+.cn i{font-style:normal;font-weight:700;color:var(--muted);margin-right:6px}
+.tg{width:46px;height:28px;border-radius:14px;background:var(--line);position:relative;flex:none}
+.tg b{position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:var(--card);box-shadow:0 1px 3px rgba(0,0,0,.25);transition:left .15s}
+.tg.on{background:var(--light)}
+.tg.on b{left:21px}
+.cbar{width:8px;height:34px;border-radius:3px;border:1.5px solid var(--c);position:relative;flex:none;overflow:hidden}
+.cbar i{position:absolute;left:0;right:0;top:0;background:var(--c)}
+.pct{font-weight:700;font-size:14px}
+
+/* Rollo-Menü */
+.over{position:absolute;inset:0;background:rgba(10,14,18,.45);display:grid;place-items:center;z-index:5}
+.over[hidden]{display:none}
+.menu{width:560px;background:var(--card);border-radius:16px;padding:22px 24px;display:flex;flex-direction:column;gap:16px;box-shadow:0 20px 60px rgba(0,0,0,.35)}
+.mhd{display:flex;align-items:center;gap:14px}
+.mhd .mi{width:48px;height:48px;border-radius:12px;background:var(--inner);display:grid;place-items:center;flex:none}
+.mhd .mi .ic{width:28px;height:28px}
+.mhd b{font-size:22px;font-weight:800;display:block}
+.mhd span{font-size:14px;color:var(--muted)}
+.mhd .x{margin-left:auto;width:44px;height:44px;border-radius:10px;border:1.5px solid var(--border);background:var(--card);display:grid;place-items:center}
+.mrow{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.mrow .btn{height:56px;font-size:16px}
+.mrow .btn .ic{width:26px;height:26px}
+.slide{display:flex;flex-direction:column;gap:8px}
+.slide .l{display:flex;justify-content:space-between;font-size:13px;color:var(--muted)}
+.slide .l b{color:var(--text);font-size:15px}
+.slide input{width:100%;height:36px;accent-color:var(--text)}
+.quick{display:flex;gap:8px}
+.quick .btn{flex:1;height:40px;font-size:13px}
+.sched{display:flex;align-items:center;gap:8px;font-size:13.5px;color:var(--muted);background:var(--inner);border-radius:10px;padding:10px 12px}
+.sched b{color:var(--text)}
+.grp{display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--line);padding-top:14px}
+.grp h2{margin-bottom:2px}
+.grow{display:flex;align-items:center;gap:8px}
+.grow span{flex:1;font-size:14px;font-weight:600}
+.grow .btn{height:40px;padding:0 14px;font-size:13px}
+`;
+
+class HaEgCard extends HTMLElement {
+  setConfig(config) {
+    this._config = normalizeConfig(config);
+    this._teardown();
+    this._started = false;
+    if (this._hass && this.isConnected) this._start();
+  }
+
+  set hass(hass) {
+    const old = this._hass;
+    this._hass = hass;
+    if (!this._config) return;
+    if (this.isConnected && !this._started) this._start();
+    if (!old || !this._watch || this._watch.some((id) => old.states[id] !== hass.states[id]) || (old.themes && hass.themes && old.themes.darkMode !== hass.themes.darkMode)) this._queue();
+  }
+
+  getCardSize() {
+    return 12;
+  }
+
+  connectedCallback() {
+    if (this._hass && this._config && !this._started) this._start();
+  }
+
+  disconnectedCallback() {
+    this._teardown();
+    this._started = false;
+  }
+
+  _start() {
+    this._started = true;
+    const c = this._config;
+    if (!this.shadowRoot) this.attachShadow({ mode: 'open' });
+    this.style.height = String(c.height || 'calc(100vh - var(--header-height, 56px))');
+    const floors = c.floors;
+    const side = floors.length <= 2 && c.layout !== 'tabs';
+    this._floor = 0;
+    this._vb = viewBox(floors, c.view);
+    this._pr = floors.map((fl) => projection(fl.w, fl.d, c.view));
+    const layers = floors.map((fl) => floorLayers(fl, c.view));
+    const plan = (i) => `<svg class="plan" data-floor="${i}" viewBox="${this._vb.join(' ')}" preserveAspectRatio="xMidYMid meet">
+        <g>${layers[i].under}</g><g data-fx="${i}"></g><g>${layers[i].scene}</g><g>${layers[i].labels}</g><g data-pins="${i}"></g></svg>`;
+    const tabs = floors.map((fl, i) => `<button class="tab${i ? '' : ' on'}" data-tab="${i}">${esc(fl.name)}</button>`).join('');
+    const cards = side
+      ? floors.map((fl, i) => `<div class="card fcard"><div class="hd"><h2>${esc(fl.title)}</h2><span class="r" data-fsum="${i}"></span></div>${plan(i)}</div>`).join('')
+      : `<div class="card fcard"><div class="hd"><div class="tabs">${tabs}</div><span class="r" data-fsum="all"></span></div>${floors.map((_, i) => plan(i)).join('')}</div>`;
+    const ctl = c.control === false ? '' : `<button class="btn ctlbtn" id="ctlbtn">${svg(I.grid)}Alles steuern</button>`;
+    const acts = ctl + (c.actions || []).map((a, i) => `<button class="btn" data-act="${i}">${icon(a.icon, I.blinds)}${esc(a.name || '')}</button>`).join('');
+
+    this.shadowRoot.innerHTML = `<style>${STYLE}</style><div class="stage">
+      <div class="card head" id="head"><div class="badge" id="badge"></div><div class="htxt"><div class="ttl" id="ttl"></div><div class="sub" id="sub"></div></div>
+        ${acts ? `<div class="acts">${acts}</div>` : ''}
+        <div class="today"><h2>${esc(c.title)} · jetzt</h2><div class="pills" id="pills"></div></div>
+      </div>
+      <div class="floors" style="grid-template-columns:${side ? `repeat(${floors.length},minmax(0,1fr))` : '1fr'}">${cards}</div>
+      <div class="over" id="over" hidden></div>
+    </div>`;
+
+    const $ = (s) => this.shadowRoot.querySelector(s);
+    this._el = { stage: $('.stage'), head: $('#head'), badge: $('#badge'), ttl: $('#ttl'), sub: $('#sub'), pills: $('#pills'), over: $('#over') };
+    this._plans = [...this.shadowRoot.querySelectorAll('svg.plan')];
+    this._side = side;
+    if (!side) this._showFloor(0);
+
+    // Welche Entitäten verändern das Bild?
+    const ids = new Set();
+    for (const fl of floors) {
+      for (const m of fl.markers) for (const k of ['entity', 'value', 'status', 'operation', 'progress', 'finish', 'schedule']) if (m[k]) ids.add(m[k]);
+    }
+    this._watch = [...ids];
+
+    this._wirePins();
+    this.shadowRoot.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => this._showFloor(Number(b.dataset.tab))));
+    this.shadowRoot.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click', () => this._action(b, c.actions[Number(b.dataset.act)])));
+    this._el.over.addEventListener('click', (e) => {
+      if (e.target === this._el.over) this._closeMenu();
+    });
+    const cb = this.shadowRoot.querySelector('#ctlbtn');
+    if (cb) cb.addEventListener('click', () => this._openControl());
+
+    this._timers = [setInterval(() => this._queue(), 30000)];
+    if (typeof ResizeObserver !== 'undefined') {
+      this._ro = new ResizeObserver(() => this._fit());
+      this._ro.observe(this);
+    }
+    this._fit();
+    this._queue();
+  }
+
+  /** Die Entwurfsfläche 1280 × 1024 als Ganzes auf die verfügbare Größe skalieren und mittig setzen. */
+  _fit() {
+    const stage = this._el && this._el.stage;
+    if (!stage) return;
+    const w = this.clientWidth;
+    const h = this.clientHeight;
+    if (!w || !h) return;
+    const k = Math.min(w / DESIGN_W, h / DESIGN_H);
+    stage.style.transform = `translate(${Math.max(0, (w - DESIGN_W * k) / 2)}px, ${Math.max(0, (h - DESIGN_H * k) / 2)}px) scale(${k})`;
+  }
+
+  _teardown() {
+    if (this._ro) this._ro.disconnect();
+    this._ro = null;
+    (this._timers || []).forEach(clearInterval);
+    this._timers = [];
+    clearTimeout(this._menuT);
+    clearTimeout(this._holdT);
+    cancelAnimationFrame(this._raf);
+    this._el = null;
+  }
+
+  _queue() {
+    if (this._raf) return;
+    const run = () => {
+      this._raf = 0;
+      this._render();
+    };
+    this._raf = typeof requestAnimationFrame !== 'undefined' ? requestAnimationFrame(run) : setTimeout(run, 0);
+  }
+
+  _showFloor(i) {
+    this._floor = i;
+    this._plans.forEach((p) => {
+      p.style.display = Number(p.dataset.floor) === i ? '' : 'none';
+    });
+    this.shadowRoot.querySelectorAll('[data-tab]').forEach((b) => b.classList.toggle('on', Number(b.dataset.tab) === i));
+  }
+
+  // ---------- Antippen und Halten ----------
+
+  _marker(key) {
+    const [fi, mi] = String(key).split('-').map(Number);
+    const fl = this._config.floors[fi];
+    return fl && fl.markers[mi];
+  }
+
+  _wirePins() {
+    const hold = Number(this._config.hold_ms) || 500;
+    for (const p of this._plans) {
+      p.addEventListener('pointerdown', (e) => {
+        const g = e.target.closest && e.target.closest('.pin');
+        if (!g) return;
+        this._press = { g, key: g.dataset.pin, held: false };
+        g.classList.add('press');
+        clearTimeout(this._holdT);
+        this._holdT = setTimeout(() => {
+          if (!this._press) return;
+          this._press.held = true;
+          g.classList.remove('press');
+          const m = this._marker(this._press.key);
+          if (m && m.entity) this._moreInfo(m.entity);
+        }, hold);
+      });
+      const end = (fire) => () => {
+        clearTimeout(this._holdT);
+        const pr = this._press;
+        this._press = null;
+        if (!pr) return;
+        pr.g.classList.remove('press');
+        if (fire && !pr.held) this._tap(this._marker(pr.key));
+      };
+      p.addEventListener('pointerup', end(true));
+      p.addEventListener('pointercancel', end(false));
+      p.addEventListener('pointerleave', end(false));
+    }
+  }
+
+  _tap(m) {
+    if (!m) return;
+    const st = m.entity ? this._hass.states[m.entity] : null;
+    const type = markerType(m, st);
+    const act = tapAction(m, type);
+    if (act === 'toggle' && m.entity) {
+      const domain = m.entity.split('.')[0];
+      return this._call(['light', 'switch', 'fan', 'input_boolean'].includes(domain) ? domain : 'homeassistant', 'toggle', { entity_id: m.entity });
+    }
+    if (act === 'menu' && type === 'cover') return this._openMenu(m);
+    if (act === 'navigate' && m.navigation_path) {
+      history.pushState(null, '', m.navigation_path);
+      window.dispatchEvent(new CustomEvent('location-changed', { detail: { replace: false } }));
+      return null;
+    }
+    if (act === 'more-info' && m.entity) this._moreInfo(m.entity);
+    return null;
+  }
+
+  _moreInfo(entityId) {
+    this.dispatchEvent(new CustomEvent('hass-more-info', { detail: { entityId }, bubbles: true, composed: true }));
+  }
+
+  async _action(btn, a) {
+    if (!a || !a.service) return;
+    const [domain, service] = String(a.service).split('.');
+    const ok = await this._call(domain, service, { ...(a.entity ? { entity_id: a.entity } : {}), ...(a.data || {}) });
+    btn.classList.add(ok ? 'done' : 'fail');
+    setTimeout(() => btn.classList.remove('done', 'fail'), 1500);
+  }
+
+  async _call(domain, service, data) {
+    try {
+      await this._hass.callService(domain, service, data);
+      return true;
+    } catch (e) {
+      console.warn('ha-eg-card:', domain, service, e);
+      return false;
+    }
+  }
+
+  // ---------- Rollo-Menü ----------
+
+  _openMenu(m) {
+    this._menu = m;
+    this._renderMenu(true);
+    this._el.over.hidden = false;
+    this._armMenuClose();
+  }
+
+  _armMenuClose(sec) {
+    clearTimeout(this._menuT);
+    const s = sec || Number(this._config.menu_close_s) || 20;
+    this._menuT = setTimeout(() => this._closeMenu(), s * 1000);
+  }
+
+  _closeMenu() {
+    clearTimeout(this._menuT);
+    this._menu = null;
+    this._ctl = null;
+    if (this._el) {
+      this._el.over.hidden = true;
+      this._el.over.innerHTML = '';
+    }
+  }
+
+  _renderMenu(build) {
+    const m = this._menu;
+    const e = this._el;
+    if (!m || !e) return;
+    const h = this._hass;
+    const st = h.states[m.entity];
+    const pos = coverPosition(st);
+    const moving = st && (st.state === 'opening' || st.state === 'closing');
+    const stateText = !st ? 'fehlt' : st.state === 'unavailable' ? 'nicht erreichbar' : moving ? (st.state === 'opening' ? 'fährt hoch …' : 'fährt runter …') : pos === null ? st.state : pos === 100 ? 'ganz offen' : pos === 0 ? 'ganz zu' : `${Math.round(pos)} % offen`;
+    if (!build) {
+      const s = e.over.querySelector('#mstate');
+      if (s) s.textContent = stateText;
+      const v = e.over.querySelector('#mval');
+      const r = e.over.querySelector('#mrange');
+      if (v && r && pos !== null && !this._dragging) {
+        r.value = String(Math.round(pos));
+        v.textContent = `${Math.round(pos)} %`;
+      }
+      const sc = e.over.querySelector('#msched');
+      if (sc && m.schedule) sc.textContent = valueText(h.states[m.schedule]) || 'kein Zeitplan';
+      return;
+    }
+    const feat = Number(st && st.attributes && st.attributes.supported_features) || 0;
+    const canPos = pos !== null && (feat & 4 || (st && st.attributes && st.attributes.current_position !== undefined));
+    const groups = (m.groups || this._config.cover_groups || []).filter((g) => g && g.entity);
+    e.over.innerHTML = `<div class="menu" role="dialog">
+      <div class="mhd"><div class="mi">${svg(I.blinds)}</div><div><b>${esc(m.name || m.entity)}</b><span id="mstate">${esc(stateText)}</span></div><button class="x" data-m="close" aria-label="Schließen">${svg(I.close)}</button></div>
+      <div class="mrow"><button class="btn" data-m="open">${svg(I.up)}Auf</button><button class="btn" data-m="stop">${svg(I.stop)}Stopp</button><button class="btn" data-m="close_cover">${svg(I.down)}Zu</button></div>
+      ${canPos ? `<div class="slide"><div class="l"><span>Wie weit offen?</span><b class="num" id="mval">${Math.round(pos)} %</b></div><input type="range" min="0" max="100" step="5" value="${Math.round(pos)}" id="mrange">
+        <div class="quick">${[25, 50, 75].map((p) => `<button class="btn" data-pos="${p}">${p} % offen</button>`).join('')}</div></div>` : ''}
+      ${m.schedule ? `<div class="sched">${svg(I.clock)}<span>Zeitplan: <b id="msched">${esc(valueText(h.states[m.schedule]) || 'kein Zeitplan')}</b></span></div>` : ''}
+      ${groups.length ? `<div class="grp"><h2>Mehrere auf einmal</h2>${groups.map((g, i) => `<div class="grow"><span>${esc(g.name || g.entity)}</span><button class="btn" data-g="${i}" data-s="open_cover">${svg(I.up)}Auf</button><button class="btn" data-g="${i}" data-s="stop_cover">${svg(I.stop)}</button><button class="btn" data-g="${i}" data-s="close_cover">${svg(I.down)}Zu</button></div>`).join('')}</div>` : ''}
+    </div>`;
+    const id = { entity_id: m.entity };
+    const flash = async (btn, p) => {
+      this._armMenuClose();
+      const ok = await p;
+      btn.classList.add(ok ? 'done' : 'fail');
+      setTimeout(() => btn.classList.remove('done', 'fail'), 1200);
+    };
+    e.over.querySelectorAll('[data-m]').forEach((b) => b.addEventListener('click', () => {
+      const k = b.dataset.m;
+      if (k === 'close') return this._closeMenu();
+      const svc = { open: 'open_cover', stop: 'stop_cover', close_cover: 'close_cover' }[k];
+      return flash(b, this._call('cover', svc, id));
+    }));
+    e.over.querySelectorAll('[data-pos]').forEach((b) => b.addEventListener('click', () => flash(b, this._call('cover', 'set_cover_position', { ...id, position: Number(b.dataset.pos) }))));
+    e.over.querySelectorAll('[data-g]').forEach((b) => b.addEventListener('click', () => flash(b, this._call('cover', b.dataset.s, { entity_id: groups[Number(b.dataset.g)].entity }))));
+    const r = e.over.querySelector('#mrange');
+    if (r) {
+      const v = e.over.querySelector('#mval');
+      r.addEventListener('input', () => {
+        this._dragging = true;
+        v.textContent = `${r.value} %`;
+        this._armMenuClose();
+      });
+      r.addEventListener('change', () => {
+        this._dragging = false;
+        this._call('cover', 'set_cover_position', { ...id, position: Number(r.value) });
+      });
+    }
+  }
+
+  // ---------- Zentrales Steuermenü: alles nach Art sortiert, ohne Suchen im Plan ----------
+
+  _openControl() {
+    this._menu = null;
+    this._ctl = { floor: 'all' };
+    this._el.over.hidden = false;
+    this._renderControl();
+    this._armMenuClose(Math.max(60, Number(this._config.menu_close_s) || 20));
+  }
+
+  _controlItems(now) {
+    const h = this._hass;
+    const c = this._config;
+    const out = [];
+    c.floors.forEach((fl, fi) => fl.markers.forEach((m, mi) => {
+      if (!m.entity && !m.navigation_path) return;
+      const s = markerState(m, h.states, now, { recent_s: c.recent_s });
+      out.push({ m, s, fi, key: `${fi}-${mi}`, floor: fl.name });
+    }));
+    return out;
+  }
+
+  _renderControl() {
+    const e = this._el;
+    const st = this._ctl;
+    if (!e || !st) return;
+    const c = this._config;
+    const now = new Date();
+    const all = this._controlItems(now);
+    const items = all.filter((it) => st.floor === 'all' || String(it.fi) === st.floor);
+    const groups = [
+      ['Licht', I.bulb, items.filter((it) => it.s.type === 'light')],
+      ['Rollos', I.blinds, items.filter((it) => it.s.type === 'cover')],
+      ['Geräte', I.washer, items.filter((it) => ['appliance', 'switch', 'info'].includes(it.s.type))],
+      ['Türen, Fenster, Bewegung', I.door, items.filter((it) => ['opening', 'motion', 'bell'].includes(it.s.type))],
+    ];
+    const multi = c.floors.length > 1;
+    const row = (it) => {
+      const { m, s } = it;
+      // In der Spalte steht die Art schon in der Überschrift: „Rollo links“ → „links“, „Licht Clara“ → „Clara“.
+      const raw = String(m.name || m.entity);
+      const cut = { cover: /^(rollo|rollladen|rolladen|jalousie)\s+/i, light: /^(licht|lampe)\s+/i }[s.type];
+      const short = cut ? raw.replace(cut, '') : raw;
+      const name = esc(short ? short.charAt(0).toUpperCase() + short.slice(1) : raw);
+      const where = multi ? `<i>${esc(it.floor)}</i>` : '';
+      const state = s.sub || (['light', 'switch', 'appliance'].includes(s.type) ? 'aus' : s.type === 'cover' ? 'offen' : s.type === 'opening' ? 'zu' : s.type === 'motion' ? 'ruhig' : '');
+      let ctl = '';
+      if (s.type === 'light') ctl = `<span class="tg${s.active ? ' on' : ''}"><b></b></span>`;
+      else if (s.type === 'cover') ctl = `<span class="cbar"><i style="height:${Math.round((s.bar || 0) * 100)}%"></i></span><button class="btn sm" data-cv="${it.key}" data-s="open_cover" aria-label="Auf">${svg(I.up)}</button><button class="btn sm" data-cv="${it.key}" data-s="close_cover" aria-label="Zu">${svg(I.down)}</button>`;
+      else if (s.ring !== null && s.ring !== undefined) ctl = `<span class="pct num">${Math.round(s.ring * 100)} %</span>`;
+      return `<div class="crow t-${s.tone}${s.active ? ' on' : ''}${s.missing ? ' miss' : ''}" data-ck="${it.key}"><span class="cic">${svg(ICON_PATH(m, s.type))}</span><span class="cn"><b>${name}</b><span>${where}${esc(state)}</span></span>${ctl}</div>`;
+    };
+    const lightsOn = all.filter((it) => it.s.type === 'light' && it.s.active);
+    const quick = [
+      `<button class="btn qk" data-q="lights"${lightsOn.length ? '' : ' disabled'}>${svg(I.bulb)}Alle Lichter aus${lightsOn.length ? ` (${lightsOn.length})` : ''}</button>`,
+      ...(c.cover_groups || []).map((g, i) => `<span class="qg"><span>${esc(g.name || g.entity)}</span><button class="btn sm" data-qg="${i}" data-s="open_cover">${svg(I.up)}Auf</button><button class="btn sm" data-qg="${i}" data-s="close_cover">${svg(I.down)}Zu</button></span>`),
+    ];
+    const tabs = multi ? `<div class="tabs"><button class="tab${st.floor === 'all' ? ' on' : ''}" data-cf="all">Alle</button>${c.floors.map((fl, i) => `<button class="tab${st.floor === String(i) ? ' on' : ''}" data-cf="${i}">${esc(fl.name)}</button>`).join('')}</div>` : '';
+    e.over.innerHTML = `<div class="ctl" role="dialog">
+      <div class="mhd"><div class="mi">${svg(I.grid)}</div><div><b>Alles steuern</b><span>Antippen schaltet · halten zeigt Details</span></div>${tabs}<button class="x" data-m="close" aria-label="Schließen">${svg(I.close)}</button></div>
+      <div class="quick2">${quick.join('')}</div>
+      <div class="cols">${groups.map(([t, ic, list]) => `<div class="col"><h2>${svg(ic)}${esc(t)}<span class="cnt">${list.length}</span></h2><div class="rows">${list.length ? list.map(row).join('') : '<div class="none">nichts hier</div>'}</div></div>`).join('')}</div>
+    </div>`;
+    const keep = () => this._armMenuClose(Math.max(60, Number(c.menu_close_s) || 20));
+    e.over.querySelector('[data-m="close"]').addEventListener('click', () => this._closeMenu());
+    e.over.querySelectorAll('[data-cf]').forEach((b) => b.addEventListener('click', () => { st.floor = b.dataset.cf; keep(); this._renderControl(); }));
+    const flash = async (b, p) => { keep(); const ok = await p; b.classList.add(ok ? 'done' : 'fail'); setTimeout(() => b.classList.remove('done', 'fail'), 1200); };
+    e.over.querySelectorAll('[data-cv]').forEach((b) => b.addEventListener('click', (ev) => { ev.stopPropagation(); flash(b, this._call('cover', b.dataset.s, { entity_id: this._marker(b.dataset.cv).entity })); }));
+    e.over.querySelectorAll('[data-qg]').forEach((b) => b.addEventListener('click', () => flash(b, this._call('cover', b.dataset.s, { entity_id: c.cover_groups[Number(b.dataset.qg)].entity }))));
+    const q = e.over.querySelector('[data-q="lights"]');
+    if (q) q.addEventListener('click', () => flash(q, Promise.all(lightsOn.map((it) => { const d = it.m.entity.split('.')[0]; return this._call(['light', 'switch'].includes(d) ? d : 'homeassistant', 'turn_off', { entity_id: it.m.entity }); })).then((r) => r.every(Boolean))));
+    const hold = Number(c.hold_ms) || 500;
+    e.over.querySelectorAll('[data-ck]').forEach((r) => {
+      let t = null;
+      let held = false;
+      r.addEventListener('pointerdown', (ev) => {
+        if (ev.target.closest('button')) return;
+        held = false;
+        t = setTimeout(() => { held = true; const m = this._marker(r.dataset.ck); if (m && m.entity) this._moreInfo(m.entity); }, hold);
+      });
+      r.addEventListener('pointerup', (ev) => {
+        if (ev.target.closest('button')) return;
+        clearTimeout(t);
+        if (held) return;
+        keep();
+        const m = this._marker(r.dataset.ck);
+        const type = markerType(m, m.entity ? this._hass.states[m.entity] : null);
+        if (type === 'cover') { this._ctl = null; this._openMenu(m); return; }
+        this._tap(m);
+      });
+      r.addEventListener('pointerleave', () => clearTimeout(t));
+    });
+  }
+
+  // ---------- Zeichnen ----------
+
+  _render() {
+    const h = this._hass;
+    const c = this._config;
+    const e = this._el;
+    if (!h || !e) return;
+    const now = new Date();
+    const dark = c.theme === 'dark' || (c.theme === 'auto' && h.themes && h.themes.darkMode);
+    this.setAttribute('data-theme', dark ? 'dark' : 'light');
+    const opts = { recent_s: c.recent_s };
+
+    const ov = overview(c.floors, h.states, now, opts);
+    e.head.dataset.level = ov.level;
+    e.badge.innerHTML = svg(ov.level === 'bad' ? I.alert : ov.level === 'motion' ? I.walk : I.shield);
+    e.ttl.textContent = ov.headline;
+    e.sub.textContent = ov.sub;
+    const pills = [];
+    pills.push(ov.lights.length ? `<span class="pill light">${svg(I.bulb)}${ov.lights.length} ${ov.lights.length === 1 ? 'Licht' : 'Lichter'} an</span>` : '<span class="pill">Alle Lichter aus</span>');
+    pills.push(ov.open.length ? `<span class="pill bad">${svg(I.door)}${ov.open.length} offen</span>` : '<span class="pill good">Türen und Fenster zu</span>');
+    if (ov.motion.length) pills.push(`<span class="pill motion">${svg(I.walk)}Bewegung</span>`);
+    if (ov.ring.length) pills.push('<span class="pill ring">Klingel</span>');
+    if (ov.covers) pills.push(`<span class="pill">${svg(I.blinds)}${ov.coversClosed ? `${ov.coversClosed} von ${ov.covers} Rollos unten` : 'Rollos oben'}</span>`);
+    if (ov.running.length) pills.push(`<span class="pill">${svg(I.washer)}${ov.running.join(', ')} läuft</span>`);
+    if (ov.missing) pills.push(`<span class="pill bad">${ov.missing} ohne Verbindung</span>`);
+    e.pills.innerHTML = pills.join('');
+
+    c.floors.forEach((fl, fi) => {
+      const pr = this._pr[fi];
+      const fx = [];
+      const pins = [];
+      let lights = 0;
+      fl.markers.forEach((m, mi) => {
+        const s = markerState(m, h.states, now, opts);
+        if (s.type === 'light' && s.active) lights++;
+        if (m.glow && s.active && s.type === 'light') fx.push(glowSvg(m, pr, `g${fi}-${mi}`));
+        if (m.cone && (s.active || m.cone.always)) fx.push(coneSvg(m, pr, s.active ? '' : 'idle'));
+        pins.push(pinSvg(m, s, pr, c.view, `${fi}-${mi}`));
+      });
+      const plan = this._plans[fi];
+      plan.querySelector(`[data-fx="${fi}"]`).innerHTML = fx.join('');
+      plan.querySelector(`[data-pins="${fi}"]`).innerHTML = pins.join('');
+      const sum = this.shadowRoot.querySelector(`[data-fsum="${fi}"]`);
+      if (sum) sum.innerHTML = lights ? `<span class="pill light">${svg(I.bulb)}${lights} an</span>` : fi === 0 ? 'Antippen schaltet · halten zeigt Details' : '';
+    });
+    const all = this.shadowRoot.querySelector('[data-fsum="all"]');
+    if (all) all.textContent = 'Antippen schaltet · halten zeigt Details';
+    if (this._menu) this._renderMenu(false);
+    if (this._ctl) this._renderControl();
+  }
+
+  static getStubConfig() {
+    return {
+      floors: [{
+        name: 'EG',
+        size: [8, 10],
+        walls: [{ from: [0, 5], to: [8, 5.15], gaps: [[3.5, 4.5]] }],
+        rooms: [{ name: 'Wohnen', pos: [4, 2.5] }, { name: 'Küche', pos: [4, 7.5] }],
+        markers: [],
+      }],
+    };
+  }
+}
+
+if (!customElements.get('ha-eg-card')) {
+  customElements.define('ha-eg-card', HaEgCard);
+  window.customCards = window.customCards || [];
+  window.customCards.push({
+    type: 'ha-eg-card',
+    name: 'ha-eg-card',
+    description: 'Grundriss als 3-D-Puppenhaus mit allen Lichtern, Rollos, Türen, Bewegungsmeldern und Geräten an ihrem Platz. Antippen schaltet, halten zeigt Details.',
+  });
+  console.info(`%c ha-eg-card ${VERSION} `, 'background:#F2B544;color:#0F1418;border-radius:3px');
+}
+
+})();

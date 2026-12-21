@@ -1,0 +1,752 @@
+// Reine Logik der Grundriss-Karte: Projektion, Zeichnen des Hauses, Zustände der Nadeln, Zusammenfassung.
+// Keine Abhängigkeit vom Browser, damit alles mit node --test geprüft werden kann.
+
+// ---------- Zeit ----------
+
+const pad = (n) => String(n).padStart(2, '0');
+const hhmm = (ms) => {
+  const d = new Date(ms);
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
+const dayStart = (t) => {
+  const d = new Date(t);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+};
+
+/** Uhrzeit mit Tagesangabe: „07:12“, „morgen 06:30“, „gestern 22:40“. */
+export function clock(t, now) {
+  if (t === null || t === undefined || t === '') return '';
+  const ms = new Date(t).getTime();
+  if (Number.isNaN(ms)) return '';
+  const days = Math.round((dayStart(ms) - dayStart(now)) / 86400000);
+  if (days === 0) return hhmm(ms);
+  if (days === 1) return `morgen ${hhmm(ms)}`;
+  if (days === -1) return `gestern ${hhmm(ms)}`;
+  const d = new Date(ms);
+  return `${d.getDate()}.${d.getMonth() + 1}. ${hhmm(ms)}`;
+}
+
+/** Abstand zu jetzt: „gerade eben“, „vor 12 Min.“, „vor 3 Std.“, „vor 2 Tagen“. */
+export function ago(t, now) {
+  if (t === null || t === undefined) return '';
+  const ms = new Date(t).getTime();
+  if (Number.isNaN(ms)) return '';
+  const min = Math.floor((new Date(now).getTime() - ms) / 60000);
+  if (min < 1) return 'gerade eben';
+  if (min < 60) return `vor ${min} Min.`;
+  const h = Math.floor(min / 60);
+  if (h < 24) return `vor ${h} Std.`;
+  const d = Math.floor(h / 24);
+  return d === 1 ? 'vor 1 Tag' : `vor ${d} Tagen`;
+}
+
+export const esc = (s) => String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const f = (v) => {
+  const s = (Math.round(v * 1000) / 1000).toFixed(3).replace(/\.?0+$/, '');
+  return s === '-0' ? '0' : s;
+};
+const num = (v, d) => (Number.isFinite(Number(v)) && v !== null && v !== '' ? Number(v) : d);
+const pair = (v, name) => {
+  if (!Array.isArray(v) || v.length < 2 || !v.slice(0, 2).every((n) => Number.isFinite(Number(n)))) throw new Error(`ha-eg-card: "${name}" braucht [x, y] in Metern`);
+  return [Number(v[0]), Number(v[1])];
+};
+
+// ---------- Konfiguration ----------
+
+export const DEFAULT_VIEW = { rotate: -15, tilt: 42, wall_height: 0.8, pin_height: 1.2, text: 1 };
+
+/** Prüft und vervollständigt ein Geschoss. Wirft verständliche Fehler, damit HA sie in der Karte zeigt. */
+export function normalizeFloor(fl, i) {
+  if (!fl || typeof fl !== 'object') throw new Error(`ha-eg-card: Geschoss ${i + 1} fehlt`);
+  const [w, d] = pair(fl.size, `floors[${i}].size`);
+  const t = num(fl.wall, 0.3);
+  const list = (k) => {
+    if (fl[k] === undefined || fl[k] === null) return [];
+    if (!Array.isArray(fl[k])) throw new Error(`ha-eg-card: "floors[${i}].${k}" muss eine Liste sein`);
+    return fl[k];
+  };
+  const stairs = list('stairs').flatMap((st, j) => (st && st.steps ? straightStair(st, `floors[${i}].stairs[${j}]`) : [st]));
+  const markers = list('markers').map((m, j) => {
+    if (!m || typeof m !== 'object') throw new Error(`ha-eg-card: Nadel ${j + 1} in Geschoss ${i + 1} fehlt`);
+    return { ...m, pos: pair(m.pos, `floors[${i}].markers[${j}].pos`) };
+  });
+  return {
+    name: fl.name || `Geschoss ${i + 1}`,
+    title: fl.title || fl.name || `Geschoss ${i + 1}`,
+    w,
+    d,
+    t,
+    openings: list('openings'),
+    walls: list('walls'),
+    furniture: list('furniture'),
+    marks: list('marks'),
+    stairs,
+    holes: list('holes'),
+    rooms: list('rooms'),
+    labels: list('labels'),
+    markers,
+  };
+}
+
+/**
+ * Gerade Treppe aus einer Zeile: { from, to, steps, rise, up: back|front|left|right, start }.
+ * `up` ist die Richtung, in die es hinaufgeht; `start` die Höhe des Fußbodens (im OG z. B. -2.9, dann liegt sie im Treppenauge).
+ */
+export function straightStair(st, name = 'stairs') {
+  const [x0, y0, x1, y1] = rect(st.from, st.to);
+  const n = Math.max(1, Math.round(num(st.steps, 14)));
+  const rise = num(st.rise, 0.19);
+  const z = num(st.start, 0);
+  const up = st.up || 'back';
+  if (!['back', 'front', 'left', 'right'].includes(up)) throw new Error(`ha-eg-card: "${name}.up" muss back, front, left oder right sein`);
+  const out = [];
+  for (let k = 0; k < n; k++) {
+    const a = k / n;
+    const b = (k + 1) / n;
+    let q;
+    if (up === 'back') q = [x0, y1 - b * (y1 - y0), x1, y1 - a * (y1 - y0)];
+    else if (up === 'front') q = [x0, y0 + a * (y1 - y0), x1, y0 + b * (y1 - y0)];
+    else if (up === 'left') q = [x1 - b * (x1 - x0), y0, x1 - a * (x1 - x0), y1];
+    else q = [x0 + a * (x1 - x0), y0, x0 + b * (x1 - x0), y1];
+    const rd = (v) => Math.round(v * 10000) / 10000;
+    out.push({ from: [rd(q[0]), rd(q[1])], to: [rd(q[2]), rd(q[3])], z0: rd(z + k * rise), z1: rd(z + (k + 1) * rise) });
+  }
+  return out;
+}
+
+export function normalizeConfig(config) {
+  if (!config || !Array.isArray(config.floors) || !config.floors.length) {
+    throw new Error('ha-eg-card: "floors" braucht mindestens ein Geschoss (name, size, walls, markers), siehe README');
+  }
+  const view = { ...DEFAULT_VIEW, ...(config.view || {}) };
+  return {
+    theme: 'light',
+    title: 'Haus',
+    hold_ms: 500,
+    menu_close_s: 20,
+    recent_s: 300,
+    ...config,
+    view,
+    floors: config.floors.map(normalizeFloor),
+  };
+}
+
+// ---------- Projektion ----------
+
+/**
+ * Schräge Puppenhaus-Ansicht: Grundriss um `rotate` Grad um die Hausmitte drehen und um `tilt` Grad kippen.
+ * Plan-Koordinaten in Metern: x nach rechts, y nach vorn (zum Betrachter), z nach oben.
+ */
+export function projection(w, d, view = DEFAULT_VIEW) {
+  const rot = (num(view.rotate, -15) * Math.PI) / 180;
+  const tilt = (num(view.tilt, 42) * Math.PI) / 180;
+  const cr = Math.cos(rot);
+  const sr = Math.sin(rot);
+  const ct = Math.cos(tilt);
+  const st = Math.sin(tilt);
+  const cx = w / 2;
+  const cy = d / 2;
+  const R = (x, y) => {
+    const dx = x - cx;
+    const dy = y - cy;
+    return [dx * cr - dy * sr, dx * sr + dy * cr];
+  };
+  const P = (x, y, z = 0) => {
+    const [a, b] = R(x, y);
+    return [a, b * ct - z * st];
+  };
+  /** Zeigt eine Fläche mit dieser Außennormale (im Plan) zum Betrachter? */
+  const facing = (nx, ny) => nx * sr + ny * cr > 1e-9;
+  return { R, P, facing, ct, st };
+}
+
+const pts = (list) => list.map(([a, b]) => `${f(a)},${f(b)}`).join(' ');
+
+/** Sammelt Körper und zeichnet sie von hinten nach vorn (Maleralgorithmus). */
+export class Scene {
+  constructor(pr) {
+    this.pr = pr;
+    this.items = [];
+  }
+
+  prism(poly, z0, z1, cls, key) {
+    const { P, R, facing } = this.pr;
+    const n = poly.length;
+    let area = 0;
+    for (let i = 0; i < n; i++) area += poly[i][0] * poly[(i + 1) % n][1] - poly[(i + 1) % n][0] * poly[i][1];
+    const sgn = area > 0 ? 1 : -1;
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      const [x0, y0] = poly[i];
+      const [x1, y1] = poly[(i + 1) % n];
+      const nx = (y1 - y0) * sgn;
+      const ny = -(x1 - x0) * sgn;
+      if (!facing(nx, ny)) continue;
+      const face = Math.abs(nx) < 1e-9 ? 'f' : 's';
+      out.push(`<polygon class="${cls}${face}" points="${pts([P(x0, y0, z0), P(x1, y1, z0), P(x1, y1, z1), P(x0, y0, z1)])}"/>`);
+    }
+    out.push(`<polygon class="${cls}t" points="${pts(poly.map(([x, y]) => P(x, y, z1)))}"/>`);
+    const k = key || [Math.max(...poly.map(([x, y]) => R(x, y)[1])), z1];
+    this.items.push([k, out.join('')]);
+  }
+
+  box(x0, y0, x1, y1, z0, z1, cls, key) {
+    if (x1 - x0 < 1e-6 || y1 - y0 < 1e-6 || z1 - z0 < 1e-6) return;
+    this.prism([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], z0, z1, cls, key);
+  }
+
+  raw(key, svg) {
+    this.items.push([key, svg]);
+  }
+
+  render() {
+    return this.items
+      .slice()
+      .sort((a, b) => a[0][0] - b[0][0] || a[0][1] - b[0][1])
+      .map((i) => i[1])
+      .join('');
+  }
+}
+
+const rect = (a, b) => {
+  const [x0, y0] = pair(a, 'from');
+  const [x1, y1] = pair(b, 'to');
+  return [Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1)];
+};
+
+/** Außenwände, Fenster und Türen. Seiten: back (y = 0, hinten), front (y = Tiefe, vorn), left, right. */
+function outerWalls(sc, fl, H) {
+  const { w, d, t } = fl;
+  const by = { front: [], back: [], left: [], right: [] };
+  for (const o of fl.openings) {
+    if (!by[o.side]) throw new Error(`ha-eg-card: Öffnung mit unbekannter Seite "${o.side}" (front, back, left, right)`);
+    by[o.side].push(o);
+  }
+  for (const side of Object.keys(by)) {
+    const ops = by[side].slice().sort((a, b) => num(a.from, 0) - num(b.from, 0));
+    const horiz = side === 'front' || side === 'back';
+    const lo = horiz ? 0 : t;
+    const hi = horiz ? w : d - t;
+    const seg = (a, b, z0, z1, cls = 'w', inset = null) => {
+      if (horiz) {
+        const y0 = side === 'front' ? d - t : 0;
+        const [p, q] = inset ? [y0 + inset[0], y0 + inset[1]] : [y0, y0 + t];
+        sc.box(a, p, b, q, z0, z1, cls);
+      } else {
+        const x0 = side === 'right' ? w - t : 0;
+        const [p, q] = inset ? [x0 + inset[0], x0 + inset[1]] : [x0, x0 + t];
+        sc.box(p, a, q, b, z0, z1, cls);
+      }
+    };
+    let a = lo;
+    for (const o of ops) {
+      const oa = num(o.from, 0);
+      const ob = num(o.to, oa);
+      seg(a, oa, 0, H);
+      const glass = [t * 0.4, t * 0.57];
+      if (o.type === 'glass') {
+        seg(oa, ob, 0, 0.02);
+        seg(oa, ob, 0, H, 'g', glass);
+      } else if (o.type !== 'door') {
+        const sill = Math.min(num(o.sill, 0.85), H);
+        seg(oa, ob, 0, sill);
+        if (sill < H) seg(oa, ob, sill, H, 'g', glass);
+      }
+      a = ob;
+    }
+    seg(a, hi, 0, H);
+  }
+}
+
+function innerWalls(sc, fl, H) {
+  const { w, d, t } = fl;
+  for (const wd of fl.walls) {
+    let [x0, y0, x1, y1] = rect(wd.from, wd.to);
+    x0 = Math.max(x0, t);
+    x1 = Math.min(x1, w - t);
+    y0 = Math.max(y0, t);
+    y1 = Math.min(y1, d - t);
+    const hh = Math.min(num(wd.height, H), H + 0.3);
+    const along = x1 - x0 >= y1 - y0;
+    let a = along ? x0 : y0;
+    const gaps = (wd.gaps || []).slice().sort((p, q) => p[0] - q[0]);
+    for (const [ga, gb] of gaps) {
+      if (along) sc.box(a, y0, ga, y1, 0, hh, 'w');
+      else sc.box(x0, a, x1, ga, 0, hh, 'w');
+      a = gb;
+    }
+    if (along) sc.box(a, y0, x1, y1, 0, hh, 'w');
+    else sc.box(x0, a, x1, y1, 0, hh, 'w');
+  }
+}
+
+const polyOf = (item, name) => {
+  if (Array.isArray(item.poly)) return item.poly.map((p) => pair(p, `${name}.poly`));
+  const [x0, y0, x1, y1] = rect(item.from, item.to);
+  return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+};
+
+/** Wo die Nadel steht und wie weit Beschriftungen ragen, damit der Bildausschnitt alles fasst. */
+function extentPoints(fl, pr, view) {
+  const H = num(view.wall_height, 0.8);
+  const s = num(view.text, 1);
+  const out = [];
+  for (const x of [0, fl.w]) for (const y of [0, fl.d]) for (const z of [0, H]) out.push(pr.P(x, y, z));
+  for (const m of fl.markers) {
+    const z = num(m.z, num(view.pin_height, 1.2));
+    const [X, Y] = pr.P(m.pos[0], m.pos[1], z);
+    const label = String(m.name || '');
+    const tw = (label.length * 0.3 * 0.56 + 0.45) * s;
+    out.push([X - 0.5, Y - 0.5], [X + 0.5, Y + 0.55]);
+    out.push(m.anchor === 'left' ? [X - tw, Y] : [X + tw, Y]);
+    out.push(pr.P(m.pos[0], m.pos[1], 0));
+    if (m.cone) {
+      const c = m.cone;
+      const L = num(c.length, 3);
+      const dir = num(c.direction, 0);
+      const sp = num(c.spread, 60);
+      for (const a of [dir - sp / 2, dir, dir + sp / 2]) {
+        const r = (a * Math.PI) / 180;
+        out.push(pr.P(m.pos[0] + L * Math.cos(r), m.pos[1] + L * Math.sin(r), 0));
+      }
+    }
+  }
+  for (const l of [...fl.rooms, ...fl.labels]) {
+    const [x, y] = pair(l.pos, 'rooms.pos');
+    const [X, Y] = pr.P(x, y, 0);
+    const tw = String(l.name || l.text || '').length * 0.38 * 0.3 * s;
+    out.push([X - tw, Y - 0.3], [X + tw, Y + 0.1]);
+  }
+  return out;
+}
+
+/** Gemeinsamer Bildausschnitt für alle Geschosse, damit beide gleich groß erscheinen. */
+export function viewBox(floors, view = DEFAULT_VIEW, margin = 0.25) {
+  let x0 = Infinity;
+  let y0 = Infinity;
+  let x1 = -Infinity;
+  let y1 = -Infinity;
+  for (const fl of floors) {
+    const pr = projection(fl.w, fl.d, view);
+    for (const [x, y] of extentPoints(fl, pr, view)) {
+      x0 = Math.min(x0, x);
+      y0 = Math.min(y0, y);
+      x1 = Math.max(x1, x);
+      y1 = Math.max(y1, y);
+    }
+  }
+  return [x0 - margin, y0 - margin, x1 - x0 + 2 * margin, y1 - y0 + 2 * margin].map((v) => Number(f(v)));
+}
+
+/**
+ * Feste Ebene eines Geschosses: Boden, Treppe, Möbel, Wände, Raumnamen.
+ * Farben kommen über CSS-Klassen, damit hell/dunkel ohne Neuzeichnen wechselt.
+ * Liefert { under, scene, labels }: `under` liegt unter den Lichtschein- und Sichtkegel-Ebenen.
+ */
+export function floorLayers(fl, view = DEFAULT_VIEW) {
+  const H = num(view.wall_height, 0.8);
+  const s = num(view.text, 1);
+  const pr = projection(fl.w, fl.d, view);
+  const { P } = pr;
+  const { w, d, t } = fl;
+  const under = [];
+  under.push(`<polygon class="sh" points="${pts([[0.12, 0.25], [w + 0.18, 0.25], [w + 0.18, d + 0.2], [0.12, d + 0.2]].map(([x, y]) => P(x, y)))}"/>`);
+  const holes = fl.holes.map((h, i) => h.map((p) => pair(p, `holes[${i}]`)));
+  for (const h of holes) under.push(`<polygon class="hole" points="${pts(h.map(([x, y]) => P(x, y)))}"/>`);
+  // Treppenstufen unterhalb des Bodens (im Treppenauge) nur als Umriss
+  for (const st of fl.stairs) {
+    if (num(st.z1, 0) > 0) continue;
+    under.push(`<polygon class="stl" points="${pts(polyOf(st, 'stairs').map(([x, y]) => P(x, y)))}"/>`);
+  }
+  const ring = (list) => `M${list.map(([x, y]) => P(x, y)).map(([a, b]) => `${f(a)},${f(b)}`).join(' L')}Z`;
+  let floor = ring([[t, t], [w - t, t], [w - t, d - t], [t, d - t]]);
+  for (const h of holes) floor += ` ${ring(h)}`;
+  under.push(`<path class="fl" fill-rule="evenodd" d="${floor}"/>`);
+  for (const o of fl.openings) {
+    if (o.type !== 'door' && o.type !== 'glass') continue;
+    const a = num(o.from, 0);
+    const b = num(o.to, a);
+    const q = {
+      front: [[a, d - t], [b, d - t], [b, d], [a, d]],
+      back: [[a, 0], [b, 0], [b, t], [a, t]],
+      left: [[0, a], [t, a], [t, b], [0, b]],
+      right: [[w - t, a], [w, a], [w, b], [w - t, b]],
+    }[o.side];
+    if (q) under.push(`<polygon class="fl" points="${pts(q.map(([x, y]) => P(x, y)))}"/>`);
+  }
+
+  const sc = new Scene(pr);
+  for (const st of fl.stairs) {
+    const z1 = num(st.z1, 0);
+    if (z1 <= 0) continue;
+    sc.prism(polyOf(st, 'stairs'), num(st.z0, 0), Math.min(z1, H + 0.01), 'st');
+  }
+  for (const fu of fl.furniture) sc.prism(polyOf(fu, 'furniture'), 0, Math.min(num(fu.height, 0.9), H + 0.2), 'fu');
+  for (const mk of fl.marks) {
+    const z = num(mk.z, 0.92);
+    const poly = polyOf(mk, 'marks').map(([x, y]) => P(x, y, z));
+    const [R0] = [Math.max(...polyOf(mk, 'marks').map(([x, y]) => pr.R(x, y)[1]))];
+    sc.raw([R0, z + 0.001], `<polygon class="${mk.fill ? 'mkf' : 'mk'}" points="${pts(poly)}"/>`);
+  }
+  outerWalls(sc, fl, H);
+  innerWalls(sc, fl, H);
+
+  const labels = [];
+  for (const r of fl.rooms) {
+    const [x, y] = pair(r.pos, 'rooms.pos');
+    const [X, Y] = P(x, y);
+    labels.push(`<text class="${r.small ? 'rms' : 'rm'}" x="${f(X)}" y="${f(Y)}" font-size="${f((r.small ? 0.26 : 0.38) * s)}">${esc(r.name)}</text>`);
+  }
+  for (const l of fl.labels) {
+    const [x, y] = pair(l.pos, 'labels.pos');
+    const [X, Y] = P(x, y);
+    labels.push(`<text class="rms" x="${f(X)}" y="${f(Y)}" font-size="${f(0.26 * s)}">${esc(l.text || l.name)}</text>`);
+  }
+  return { under: under.join(''), scene: sc.render(), labels: labels.join('') };
+}
+
+// ---------- Nadeln: Art und Zustand ----------
+
+const MOTION = ['motion', 'occupancy', 'presence', 'moving'];
+const OPENING = ['door', 'window', 'garage_door', 'opening'];
+
+/** Welche Art Nadel? light | switch | cover | motion | opening | bell | appliance | info */
+export function markerType(m, st) {
+  if (m.type) return m.type;
+  if (!m.entity) return 'info';
+  const domain = String(m.entity).split('.')[0];
+  const dc = st && st.attributes && st.attributes.device_class;
+  if (m.operation || m.progress || m.finish) return 'appliance';
+  if (domain === 'light') return 'light';
+  if (domain === 'cover') return 'cover';
+  if (domain === 'switch' || domain === 'input_boolean' || domain === 'fan') return 'switch';
+  if (domain === 'event' || domain === 'image' || domain === 'camera') return 'bell';
+  if (domain === 'binary_sensor') {
+    if (MOTION.includes(dc)) return 'motion';
+    if (OPENING.includes(dc)) return 'opening';
+  }
+  return 'info';
+}
+
+/** Rollo-Stellung in Prozent offen (100 = ganz offen) oder null. */
+export function coverPosition(st) {
+  if (!st) return null;
+  const p = st.attributes && st.attributes.current_position;
+  if (Number.isFinite(Number(p)) && p !== null) return Math.max(0, Math.min(100, Number(p)));
+  if (st.state === 'open') return 100;
+  if (st.state === 'closed') return 0;
+  return null;
+}
+
+/** Ampel-Text einer Status-Entität in einen Farbton übersetzen. */
+export function statusTone(state) {
+  const s = String(state || '').toLowerCase();
+  if (/^(ok|gut|grün|gruen|green|good|on|online|connected|home|normal|läuft)$/.test(s)) return 'good';
+  if (/^(warn|warnung|gelb|yellow|warning|achtung)/.test(s)) return 'warn';
+  if (/^(fehler|rot|red|bad|error|problem|offline|off|critical|kritisch|down)/.test(s)) return 'bad';
+  return 'run';
+}
+
+/** Zahl mit Einheit aus einer Entität: „78 %“, „18 W“, „21,5 °C“. */
+export function valueText(st) {
+  if (!st || ['unknown', 'unavailable', ''].includes(st.state)) return '';
+  const unit = (st.attributes && st.attributes.unit_of_measurement) || '';
+  const n = Number(st.state);
+  const v = Number.isFinite(n) && st.state !== '' ? (Number.isInteger(n) ? String(n) : n.toFixed(Math.abs(n) < 10 ? 1 : 0)).replace('.', ',') : String(st.state);
+  return unit ? `${v} ${unit}` : v;
+}
+
+const OP = {
+  run: ['run', 'läuft'],
+  delayedstart: ['run', 'startet später'],
+  pause: ['warn', 'Pause'],
+  finished: ['good', 'fertig'],
+  actionrequired: ['bad', 'bitte nachsehen'],
+  error: ['bad', 'Störung'],
+  aborting: ['warn', 'bricht ab'],
+};
+
+/**
+ * Zustand einer Nadel aus den HA-Zuständen.
+ * Liefert { type, tone, active, pulse, sub, bar (0..1 geschlossen), ring (0..1), missing, off }.
+ * Farbtöne: off grau, light gelb, motion orange, good grün (zu/ok), bad rot (offen/Störung), warn, run (Textfarbe, läuft), ring violett, panel neutral.
+ */
+export function markerState(m, states, now, opts = {}) {
+  const recent = num(opts.recent_s, 300) * 1000;
+  const st = m.entity ? states[m.entity] : null;
+  const type = markerType(m, st);
+  const nowMs = new Date(now).getTime();
+  const r = { type, tone: 'off', active: false, pulse: false, sub: '', bar: null, ring: null, missing: false };
+  const val = m.value ? valueText(states[m.value]) : '';
+  if (!m.entity) {
+    r.tone = m.status ? statusTone(states[m.status] && states[m.status].state) : m.tone || 'panel';
+    r.sub = val;
+    return r;
+  }
+  if (!st) {
+    r.missing = true;
+    r.sub = 'fehlt';
+    return r;
+  }
+  if (st.state === 'unavailable' || (st.state === 'unknown' && type !== 'bell')) {
+    r.missing = true;
+    r.sub = 'nicht erreichbar';
+    return r;
+  }
+  const on = st.state === 'on';
+  switch (type) {
+    case 'light': {
+      if (on) {
+        r.tone = 'light';
+        r.active = true;
+        const b = st.attributes && st.attributes.brightness;
+        const parts = ['an'];
+        if (Number.isFinite(Number(b)) && b !== null && st.attributes.color_mode !== 'onoff') parts.push(`${Math.round((Number(b) / 255) * 100)} %`);
+        if (val) parts.push(val);
+        r.sub = parts.join(' · ');
+      }
+      break;
+    }
+    case 'switch':
+      if (on) {
+        r.tone = 'run';
+        r.active = true;
+        r.sub = ['an', val].filter(Boolean).join(' · ');
+      }
+      break;
+    case 'cover': {
+      const pos = coverPosition(st);
+      if (pos !== null) r.bar = 1 - pos / 100;
+      if (st.state === 'opening' || st.state === 'closing') {
+        r.tone = 'run';
+        r.pulse = true;
+        r.sub = st.state === 'opening' ? 'fährt hoch' : 'fährt runter';
+      } else if (pos !== null && pos < 100) {
+        r.tone = 'run';
+        r.sub = pos === 0 ? 'zu' : `${Math.round(pos)} % offen`;
+      }
+      break;
+    }
+    case 'motion': {
+      const since = nowMs - new Date(st.last_changed).getTime();
+      if (on) {
+        r.tone = 'motion';
+        r.active = true;
+        r.pulse = true;
+        r.sub = 'Bewegung';
+      } else if (since < recent) {
+        r.tone = 'motion';
+        r.sub = ago(st.last_changed, now);
+      }
+      break;
+    }
+    case 'opening':
+      r.tone = on ? 'bad' : 'good';
+      r.active = on;
+      r.sub = on ? 'offen' : '';
+      break;
+    case 'bell': {
+      const t = new Date(st.state).getTime();
+      const at = Number.isNaN(t) ? new Date(st.last_changed).getTime() : t;
+      if (Number.isFinite(at) && nowMs - at < recent && nowMs - at >= -60000) {
+        r.tone = 'ring';
+        r.active = true;
+        r.pulse = true;
+        r.sub = ago(at, now);
+      }
+      break;
+    }
+    case 'appliance': {
+      const op = m.operation && states[m.operation] ? String(states[m.operation].state).toLowerCase() : '';
+      const known = OP[op.replace(/^.*\./, '')];
+      const prog = m.progress && states[m.progress] ? Number(states[m.progress].state) : NaN;
+      const fin = m.finish && states[m.finish] ? states[m.finish].state : null;
+      const running = known ? known[0] === 'run' : Number.isFinite(prog) && prog > 0 && prog < 100;
+      if (known) {
+        r.tone = known[0];
+        r.sub = known[1];
+      } else if (on) {
+        r.tone = 'run';
+        r.sub = 'an';
+      }
+      if (running) {
+        r.tone = 'run';
+        r.active = true;
+        if (Number.isFinite(prog)) r.ring = Math.max(0, Math.min(1, prog / 100));
+        const c = clock(fin, now);
+        if (c && new Date(fin).getTime() > nowMs) r.sub = `fertig ${c}`;
+        else if (Number.isFinite(prog)) r.sub = `läuft · ${Math.round(prog)} %`;
+      }
+      if (val) r.sub = [r.sub, val].filter(Boolean).join(' · ');
+      break;
+    }
+    default: {
+      r.tone = m.status ? statusTone(states[m.status] && states[m.status].state) : m.tone || 'run';
+      r.sub = val || (m.show_state ? valueText(st) : '');
+    }
+  }
+  if (type !== 'info' && type !== 'appliance' && m.status) r.tone = statusTone(states[m.status] && states[m.status].state);
+  return r;
+}
+
+/** Was passiert beim Antippen? toggle | menu | navigate | more-info | none */
+export function tapAction(m, type) {
+  if (m.tap) return m.tap;
+  if (m.navigation_path) return 'navigate';
+  if (type === 'light') return 'toggle';
+  if (type === 'cover') return 'menu';
+  if (!m.entity) return 'none';
+  return 'more-info';
+}
+
+// ---------- Nadeln zeichnen ----------
+
+/** Pfad eines Symbols nach Name oder mdi-Name, sonst null. */
+export function iconPath(name) {
+  const i = String(name || '');
+  return ICONS[i] || ICONS[MDI[i]] || null;
+}
+
+/** Kleine Symbole (24er-Raster), als Pfad in der Nadel. */
+export const ICONS = {
+  bulb: 'M12 2a7 7 0 0 0-4 12.7V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.3A7 7 0 0 0 12 2zM9 21a1 1 0 0 0 1 1h4a1 1 0 0 0 1-1v-1H9z',
+  blinds: 'M3 3h18v2H3zm2 3h14v2.5H5zm0 3.5h14V12H5zm0 3.5h14v2.5H5zm0 3.5h14V19H5zM11 19.5h2V22h-2z',
+  camera: 'M17 10.5V7a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-3.5l4 4v-11z',
+  walk: 'M13.5 5.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM9.8 8.9 7 23h2.1l1.8-8 2.1 2v6h2v-7.5l-2.1-2 .6-3A7.3 7.3 0 0 0 19 13v-2a5 5 0 0 1-4.3-2.4l-1-1.6a2 2 0 0 0-2.5-.8L6 8.3V13h2V9.6z',
+  door: 'M8 3h8a2 2 0 0 1 2 2v16H6V5a2 2 0 0 1 2-2zm7 9a1 1 0 1 0 0 2 1 1 0 0 0 0-2zM4 21h16v1H4z',
+  window: 'M4 3h16v18H4zm2 2v6h5V5zm7 0v6h5V5zm-7 8v6h5v-6zm7 0v6h5v-6z',
+  washer: 'M5 2h14a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1zm1 2v2h2V4zm4 0v2h2V4zm2 5a5 5 0 1 0 0 10 5 5 0 0 0 0-10z',
+  dishwasher: 'M5 2h14a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1zm1 2v3h12V4zm0 5v11h12V9zm2 2h8v2H8z',
+  stove: 'M3 4h18v16H3zm5 2.5a3 3 0 1 0 0 6 3 3 0 0 0 0-6zm8 0a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM8 14a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm8 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4z',
+  oven: 'M4 2h16v20H4zm2 2v2h12V4zm0 4v12h12V8zm2 2h8v8H8z',
+  server: 'M4 3h16v7H4zm0 9h16v7H4zm2-7v3h3V5zm0 9v3h3v-3zm4 7h4v2h-4z',
+  battery: 'M9 2h6v2h2a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h2zm-1 9v9h8v-9z',
+  tablet: 'M5 3h14a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zm1 2v13h12V5z',
+  bell: 'M12 22a2 2 0 0 0 2-2h-4a2 2 0 0 0 2 2zm6-6V11a6 6 0 0 0-5-5.9V4a1 1 0 0 0-2 0v1.1A6 6 0 0 0 6 11v5l-2 2v1h16v-1z',
+  plug: 'M9 2v5H7v5a5 5 0 0 0 4 4.9V22h2v-5.1A5 5 0 0 0 17 12V7h-2V2h-2v5h-2V2z',
+  switch: 'M7 6h10a6 6 0 0 1 0 12H7A6 6 0 0 1 7 6zm10 2.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z',
+  dot: 'M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10z',
+};
+const MDI = {
+  'mdi:lightbulb': 'bulb', 'mdi:lightbulb-outline': 'bulb', 'mdi:ceiling-light': 'bulb', 'mdi:lamp': 'bulb',
+  'mdi:window-shutter': 'blinds', 'mdi:blinds': 'blinds', 'mdi:roller-shade': 'blinds',
+  'mdi:cctv': 'camera', 'mdi:camera': 'camera', 'mdi:video': 'camera', 'mdi:motion-sensor': 'walk', 'mdi:walk': 'walk',
+  'mdi:door': 'door', 'mdi:door-sliding': 'door', 'mdi:window-closed-variant': 'window', 'mdi:window-open-variant': 'window',
+  'mdi:washing-machine': 'washer', 'mdi:tumble-dryer': 'washer', 'mdi:dishwasher': 'dishwasher', 'mdi:stove': 'stove',
+  'mdi:countertop': 'stove', 'mdi:toaster-oven': 'oven', 'mdi:server': 'server', 'mdi:home-assistant': 'server',
+  'mdi:home-battery': 'battery', 'mdi:battery': 'battery', 'mdi:tablet': 'tablet', 'mdi:tablet-dashboard': 'tablet',
+  'mdi:doorbell': 'bell', 'mdi:doorbell-video': 'bell', 'mdi:bell': 'bell', 'mdi:power-plug': 'plug', 'mdi:light-switch': 'switch',
+};
+const TYPE_ICON = { light: 'bulb', switch: 'plug', cover: 'blinds', motion: 'walk', opening: 'door', bell: 'bell', appliance: 'washer', info: 'dot' };
+
+export function iconName(m, type) {
+  const i = m.icon ? String(m.icon) : '';
+  if (ICONS[i]) return i;
+  if (MDI[i]) return MDI[i];
+  return TYPE_ICON[type] || 'dot';
+}
+
+/**
+ * Eine Nadel: Schatten am Boden, Stiel, Kopf mit Symbol, Name und Zustand daneben.
+ * `idx` landet in data-pin, damit die Karte Antippen und Halten zuordnen kann.
+ */
+export function pinSvg(m, s, pr, view, idx) {
+  const sc = num(view.text, 1);
+  const z = num(m.z, num(view.pin_height, 1.2));
+  const [X, Y] = pr.P(m.pos[0], m.pos[1], z);
+  const [X0, Y0] = pr.P(m.pos[0], m.pos[1], 0);
+  const r = 0.27 * Math.min(sc, 1.2);
+  const left = m.anchor === 'left';
+  const o = [];
+  o.push(`<ellipse class="psh" cx="${f(X0)}" cy="${f(Y0)}" rx="0.13" ry="${f(0.13 * pr.ct)}"/>`);
+  o.push(`<line class="pst" x1="${f(X0)}" y1="${f(Y0)}" x2="${f(X)}" y2="${f(Y - r)}"/>`);
+  if (s.pulse) o.push(`<circle class="ppu" cx="${f(X)}" cy="${f(Y)}" r="${f(r)}"/>`);
+  if (s.active) o.push(`<circle class="phalo" cx="${f(X)}" cy="${f(Y)}" r="${f(r + 0.14)}"/>`);
+  o.push(`<circle class="phd" cx="${f(X)}" cy="${f(Y)}" r="${f(r)}"/>`);
+  const k = (r * 1.25) / 24;
+  o.push(`<path class="pic" fill-rule="evenodd" transform="translate(${f(X - 12 * k)} ${f(Y - 12 * k)}) scale(${f(k * 1000) / 1000})" d="${ICONS[iconName(m, s.type)]}"/>`);
+  let dx = r + 0.1;
+  if (s.ring !== null && s.ring !== undefined) {
+    const rr = r + 0.09;
+    const a = 2 * Math.PI * Math.min(s.ring, 0.999);
+    o.push(`<circle class="prt" cx="${f(X)}" cy="${f(Y)}" r="${f(rr)}"/>`);
+    if (s.ring > 0) o.push(`<path class="prg" d="M${f(X)},${f(Y - rr)} A${f(rr)},${f(rr)} 0 ${s.ring > 0.5 ? 1 : 0} 1 ${f(X + rr * Math.sin(a))},${f(Y - rr * Math.cos(a))}"/>`);
+    dx = rr + 0.1;
+  }
+  if (s.bar !== null && s.bar !== undefined) {
+    const bh = r * 1.7;
+    const bx = left ? X - r - 0.17 : X + r + 0.08;
+    const by = Y - bh / 2;
+    o.push(`<rect class="pbo" x="${f(bx)}" y="${f(by)}" width="0.09" height="${f(bh)}" rx="0.025"/>`);
+    if (s.bar > 0) o.push(`<rect class="pbf" x="${f(bx)}" y="${f(by)}" width="0.09" height="${f(bh * s.bar)}" rx="0.025"/>`);
+    dx = r + 0.25;
+  }
+  const tx = left ? X - dx : X + dx;
+  const name = m.label === false ? '' : typeof m.label === 'string' ? m.label : m.name || '';
+  const anchor = left ? 'end' : 'start';
+  if (name) o.push(`<text class="pnm" x="${f(tx)}" y="${f(Y + (s.sub ? -0.025 : 0.1) * sc)}" text-anchor="${anchor}" font-size="${f(0.3 * sc)}">${esc(name)}</text>`);
+  if (s.sub) o.push(`<text class="psb" x="${f(tx)}" y="${f(Y + 0.26 * sc)}" text-anchor="${anchor}" font-size="${f(0.25 * sc)}">${esc(s.sub)}</text>`);
+  o.push(`<circle class="phit" cx="${f(X)}" cy="${f(Y)}" r="0.55"/>`);
+  return `<g class="pin t-${s.tone}${s.active ? ' on' : ''}${s.missing ? ' miss' : ''}" data-pin="${idx}">${o.join('')}</g>`;
+}
+
+/** Sichtkegel am Boden. direction in Grad im Plan: 0 = nach rechts, 90 = nach vorn (Straße), -90 = nach hinten (Garten). */
+export function coneSvg(m, pr, cls) {
+  const c = m.cone || {};
+  const L = num(c.length, 3);
+  const dir = num(c.direction, 0);
+  const sp = num(c.spread, 60);
+  const [x, y] = m.pos;
+  const p = [pr.P(x, y)];
+  for (let i = 0; i <= 16; i++) {
+    const a = ((dir - sp / 2 + (sp * i) / 16) * Math.PI) / 180;
+    p.push(pr.P(x + L * Math.cos(a), y + L * Math.sin(a)));
+  }
+  return `<polygon class="cone ${cls}" points="${pts(p)}"/>`;
+}
+
+/** Lichtschein auf dem Boden eines Raums. glow: [x0, y0, x1, y1] in Metern. */
+export function glowSvg(m, pr, id) {
+  const [x0, y0, x1, y1] = m.glow.map(Number);
+  const q = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(([x, y]) => pr.P(x, y));
+  const [cx, cy] = pr.P((x0 + x1) / 2, (y0 + y1) / 2);
+  const rad = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)) * 0.75;
+  return `<radialGradient id="${id}" cx="${f(cx)}" cy="${f(cy)}" r="${f(rad)}" gradientUnits="userSpaceOnUse"><stop offset="0" class="gl0"/><stop offset="1" class="gl1"/></radialGradient><polygon points="${pts(q)}" fill="url(#${id})"/>`;
+}
+
+// ---------- Zusammenfassung für den Kopf ----------
+
+/**
+ * Zählt über alle Geschosse: Lichter an, offene Türen/Fenster, Bewegung, laufende Geräte, Rollos zu.
+ * Liefert auch Titelzeile, Unterzeile und Stufe (good | motion | bad) für das Abzeichen.
+ */
+export function overview(floors, states, now, opts = {}) {
+  const res = { lights: [], open: [], motion: [], running: [], covers: 0, coversClosed: 0, missing: 0, ring: [] };
+  for (const fl of floors) {
+    for (const m of fl.markers) {
+      if (m.summary === false) continue;
+      const s = markerState(m, states, now, opts);
+      const name = m.short || m.name || m.entity;
+      if (s.missing && m.entity) res.missing++;
+      if (s.type === 'light' && s.active) res.lights.push(name);
+      if (s.type === 'opening' && s.active) res.open.push(name);
+      if (s.type === 'motion' && s.active) res.motion.push(name);
+      if (s.type === 'bell' && s.active) res.ring.push(name);
+      if (s.type === 'appliance' && s.active) res.running.push(name);
+      if (s.type === 'cover' && !s.missing) {
+        res.covers++;
+        if (s.bar !== null && s.bar > 0.02) res.coversClosed++;
+      }
+    }
+  }
+  const parts = [];
+  if (res.open.length) parts.push(`Offen: ${res.open.join(', ')}`);
+  if (res.motion.length) parts.push(`Bewegung: ${res.motion.join(', ')}`);
+  if (res.lights.length) parts.push(`Licht an: ${res.lights.join(', ')}`);
+  if (res.running.length) parts.push(`Läuft: ${res.running.join(', ')}`);
+  res.level = res.open.length ? 'bad' : res.motion.length || res.ring.length ? 'motion' : 'good';
+  res.headline = res.open.length ? (res.open.length === 1 ? `${res.open[0]} offen` : `${res.open.length} Türen/Fenster offen`) : res.motion.length ? 'Bewegung' : 'Alles zu';
+  res.sub = parts.length ? parts.join(' · ') : 'Keine Lichter an, alles ruhig';
+  return res;
+}
