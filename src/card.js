@@ -14,6 +14,8 @@ import {
   coverPosition,
   valueText,
   iconPath,
+  iconName,
+  ICONS,
 } from './logic.js';
 
 const VERSION = '0.1.0';
@@ -36,8 +38,10 @@ const I = {
   blinds: 'M3 3h18v2H3zm2 3h14v2.5H5zm0 3.5h14V12H5zm0 3.5h14v2.5H5zm0 3.5h14V19H5zM11 19.5h2V22h-2z',
   bulb: 'M12 2a7 7 0 0 0-4 12.7V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.3A7 7 0 0 0 12 2zM9 21a1 1 0 0 0 1 1h4a1 1 0 0 0 1-1v-1H9z',
   door: 'M8 3h8a2 2 0 0 1 2 2v16H6V5a2 2 0 0 1 2-2zm7 9a1 1 0 1 0 0 2 1 1 0 0 0 0-2zM4 21h16v1H4z',
+  grid: 'M3 3h8v8H3zm10 0h8v8h-8zM3 13h8v8H3zm10 0h8v8h-8z',
   washer: 'M5 2h14a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1zm1 2v2h2V4zm4 0v2h2V4zm2 5a5 5 0 1 0 0 10 5 5 0 0 0 0-10z',
 };
+const ICON_PATH = (m, type) => ICONS[iconName(m, type)];
 const icon = (mdi, fallback) => {
   const own = iconPath(mdi);
   if (own) return svg(own);
@@ -139,6 +143,49 @@ button.tab.on{background:var(--text);color:var(--card);border-color:var(--text)}
 .phit{fill:transparent}
 .pin.press .phd{stroke-width:.08}
 
+/* Zentrales Steuermenü */
+.ctlbtn{background:var(--text);color:var(--card);border-color:var(--text)}
+.ctl{width:1220px;height:880px;background:var(--card);border-radius:16px;padding:22px 24px;display:flex;flex-direction:column;gap:16px;box-shadow:0 20px 60px rgba(0,0,0,.35)}
+.ctl .mhd .tabs{margin-left:auto}
+.ctl .mhd .tabs + .x{margin-left:12px}
+.ctl button.tab{height:36px;padding:0 16px;font-size:14px}
+.quick2{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.qk{height:46px}
+.qk[disabled]{opacity:.45}
+.qg{display:flex;align-items:center;gap:6px;background:var(--inner);border-radius:12px;padding:4px 4px 4px 14px}
+.qg > span{font-size:14px;font-weight:600;margin-right:4px}
+.btn.sm{height:38px;padding:0 10px;font-size:13px;gap:4px}
+.btn.sm .ic{width:20px;height:20px}
+.crow{gap:8px}
+.crow .btn.sm{width:34px;padding:0}
+.cols{flex:1;min-height:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.col{background:var(--inner);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:10px;min-height:0}
+.col h2 .cnt{margin-left:auto;font-variant-numeric:tabular-nums}
+.rows{display:flex;flex-direction:column;gap:8px;overflow:auto;min-height:0}
+.none{color:var(--muted);font-size:13px;padding:6px 2px}
+.crow{--c:var(--off);display:flex;align-items:center;gap:10px;background:var(--card);border-radius:10px;padding:8px 10px;min-height:58px;cursor:pointer;user-select:none;-webkit-user-select:none;border:1.5px solid transparent}
+.crow.t-light{--c:var(--light)}.crow.t-motion{--c:var(--motion)}.crow.t-good{--c:var(--good)}.crow.t-bad{--c:var(--bad)}
+.crow.t-warn{--c:var(--warn)}.crow.t-run{--c:var(--text)}.crow.t-ring{--c:var(--ring)}.crow.t-panel{--c:var(--panel)}
+.crow.on{border-color:color-mix(in srgb,var(--c) 55%,transparent)}
+.crow.t-light.on{background:color-mix(in srgb,var(--light) 14%,var(--card))}
+.cic{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;flex:none;border:2px solid var(--c);color:var(--c)}
+.crow.on .cic{background:var(--c);color:var(--card)}
+.crow.miss .cic{border-style:dashed}
+.cic .ic{width:20px;height:20px}
+.cn{flex:1;min-width:0;display:flex;flex-direction:column}
+.cn b{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cn span{font-size:12.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.crow.on .cn span,.crow.t-bad .cn span,.crow.t-motion .cn span{color:var(--c);font-weight:600}
+.crow.t-run .cn span{color:var(--muted)}
+.cn i{font-style:normal;font-weight:700;color:var(--muted);margin-right:6px}
+.tg{width:46px;height:28px;border-radius:14px;background:var(--line);position:relative;flex:none}
+.tg b{position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:var(--card);box-shadow:0 1px 3px rgba(0,0,0,.25);transition:left .15s}
+.tg.on{background:var(--light)}
+.tg.on b{left:21px}
+.cbar{width:8px;height:34px;border-radius:3px;border:1.5px solid var(--c);position:relative;flex:none;overflow:hidden}
+.cbar i{position:absolute;left:0;right:0;top:0;background:var(--c)}
+.pct{font-weight:700;font-size:14px}
+
 /* Rollo-Menü */
 .over{position:absolute;inset:0;background:rgba(10,14,18,.45);display:grid;place-items:center;z-index:5}
 .over[hidden]{display:none}
@@ -213,7 +260,8 @@ class HaEgCard extends HTMLElement {
     const cards = side
       ? floors.map((fl, i) => `<div class="card fcard"><div class="hd"><h2>${esc(fl.title)}</h2><span class="r" data-fsum="${i}"></span></div>${plan(i)}</div>`).join('')
       : `<div class="card fcard"><div class="hd"><div class="tabs">${tabs}</div><span class="r" data-fsum="all"></span></div>${floors.map((_, i) => plan(i)).join('')}</div>`;
-    const acts = (c.actions || []).map((a, i) => `<button class="btn" data-act="${i}">${icon(a.icon, I.blinds)}${esc(a.name || '')}</button>`).join('');
+    const ctl = c.control === false ? '' : `<button class="btn ctlbtn" id="ctlbtn">${svg(I.grid)}Alles steuern</button>`;
+    const acts = ctl + (c.actions || []).map((a, i) => `<button class="btn" data-act="${i}">${icon(a.icon, I.blinds)}${esc(a.name || '')}</button>`).join('');
 
     this.shadowRoot.innerHTML = `<style>${STYLE}</style><div class="stage">
       <div class="card head" id="head"><div class="badge" id="badge"></div><div class="htxt"><div class="ttl" id="ttl"></div><div class="sub" id="sub"></div></div>
@@ -243,6 +291,8 @@ class HaEgCard extends HTMLElement {
     this._el.over.addEventListener('click', (e) => {
       if (e.target === this._el.over) this._closeMenu();
     });
+    const cb = this.shadowRoot.querySelector('#ctlbtn');
+    if (cb) cb.addEventListener('click', () => this._openControl());
 
     this._timers = [setInterval(() => this._queue(), 30000)];
     if (typeof ResizeObserver !== 'undefined') {
@@ -381,15 +431,16 @@ class HaEgCard extends HTMLElement {
     this._armMenuClose();
   }
 
-  _armMenuClose() {
+  _armMenuClose(sec) {
     clearTimeout(this._menuT);
-    const s = Number(this._config.menu_close_s) || 20;
+    const s = sec || Number(this._config.menu_close_s) || 20;
     this._menuT = setTimeout(() => this._closeMenu(), s * 1000);
   }
 
   _closeMenu() {
     clearTimeout(this._menuT);
     this._menu = null;
+    this._ctl = null;
     if (this._el) {
       this._el.over.hidden = true;
       this._el.over.innerHTML = '';
@@ -459,6 +510,96 @@ class HaEgCard extends HTMLElement {
     }
   }
 
+  // ---------- Zentrales Steuermenü: alles nach Art sortiert, ohne Suchen im Plan ----------
+
+  _openControl() {
+    this._menu = null;
+    this._ctl = { floor: 'all' };
+    this._el.over.hidden = false;
+    this._renderControl();
+    this._armMenuClose(Math.max(60, Number(this._config.menu_close_s) || 20));
+  }
+
+  _controlItems(now) {
+    const h = this._hass;
+    const c = this._config;
+    const out = [];
+    c.floors.forEach((fl, fi) => fl.markers.forEach((m, mi) => {
+      if (!m.entity && !m.navigation_path) return;
+      const s = markerState(m, h.states, now, { recent_s: c.recent_s });
+      out.push({ m, s, fi, key: `${fi}-${mi}`, floor: fl.name });
+    }));
+    return out;
+  }
+
+  _renderControl() {
+    const e = this._el;
+    const st = this._ctl;
+    if (!e || !st) return;
+    const c = this._config;
+    const now = new Date();
+    const all = this._controlItems(now);
+    const items = all.filter((it) => st.floor === 'all' || String(it.fi) === st.floor);
+    const groups = [
+      ['Licht', I.bulb, items.filter((it) => it.s.type === 'light')],
+      ['Rollos', I.blinds, items.filter((it) => it.s.type === 'cover')],
+      ['Geräte', I.washer, items.filter((it) => ['appliance', 'switch', 'info'].includes(it.s.type))],
+      ['Türen, Fenster, Bewegung', I.door, items.filter((it) => ['opening', 'motion', 'bell'].includes(it.s.type))],
+    ];
+    const multi = c.floors.length > 1;
+    const row = (it) => {
+      const { m, s } = it;
+      const name = esc(m.short && s.type !== 'light' ? m.name : m.name || m.entity);
+      const where = multi ? `<i>${esc(it.floor)}</i>` : '';
+      const state = s.sub || (['light', 'switch', 'appliance'].includes(s.type) ? 'aus' : s.type === 'cover' ? 'offen' : s.type === 'opening' ? 'zu' : s.type === 'motion' ? 'ruhig' : '');
+      let ctl = '';
+      if (s.type === 'light') ctl = `<span class="tg${s.active ? ' on' : ''}"><b></b></span>`;
+      else if (s.type === 'cover') ctl = `<span class="cbar"><i style="height:${Math.round((s.bar || 0) * 100)}%"></i></span><button class="btn sm" data-cv="${it.key}" data-s="open_cover" aria-label="Auf">${svg(I.up)}</button><button class="btn sm" data-cv="${it.key}" data-s="close_cover" aria-label="Zu">${svg(I.down)}</button>`;
+      else if (s.ring !== null && s.ring !== undefined) ctl = `<span class="pct num">${Math.round(s.ring * 100)} %</span>`;
+      return `<div class="crow t-${s.tone}${s.active ? ' on' : ''}${s.missing ? ' miss' : ''}" data-ck="${it.key}"><span class="cic">${svg(ICON_PATH(m, s.type))}</span><span class="cn"><b>${name}</b><span>${where}${esc(state)}</span></span>${ctl}</div>`;
+    };
+    const lightsOn = all.filter((it) => it.s.type === 'light' && it.s.active);
+    const quick = [
+      `<button class="btn qk" data-q="lights"${lightsOn.length ? '' : ' disabled'}>${svg(I.bulb)}Alle Lichter aus${lightsOn.length ? ` (${lightsOn.length})` : ''}</button>`,
+      ...(c.cover_groups || []).map((g, i) => `<span class="qg"><span>${esc(g.name || g.entity)}</span><button class="btn sm" data-qg="${i}" data-s="open_cover">${svg(I.up)}Auf</button><button class="btn sm" data-qg="${i}" data-s="close_cover">${svg(I.down)}Zu</button></span>`),
+    ];
+    const tabs = multi ? `<div class="tabs"><button class="tab${st.floor === 'all' ? ' on' : ''}" data-cf="all">Alle</button>${c.floors.map((fl, i) => `<button class="tab${st.floor === String(i) ? ' on' : ''}" data-cf="${i}">${esc(fl.name)}</button>`).join('')}</div>` : '';
+    e.over.innerHTML = `<div class="ctl" role="dialog">
+      <div class="mhd"><div class="mi">${svg(I.grid)}</div><div><b>Alles steuern</b><span>Antippen schaltet · halten zeigt Details</span></div>${tabs}<button class="x" data-m="close" aria-label="Schließen">${svg(I.close)}</button></div>
+      <div class="quick2">${quick.join('')}</div>
+      <div class="cols">${groups.map(([t, ic, list]) => `<div class="col"><h2>${svg(ic)}${esc(t)}<span class="cnt">${list.length}</span></h2><div class="rows">${list.length ? list.map(row).join('') : '<div class="none">nichts hier</div>'}</div></div>`).join('')}</div>
+    </div>`;
+    const keep = () => this._armMenuClose(Math.max(60, Number(c.menu_close_s) || 20));
+    e.over.querySelector('[data-m="close"]').addEventListener('click', () => this._closeMenu());
+    e.over.querySelectorAll('[data-cf]').forEach((b) => b.addEventListener('click', () => { st.floor = b.dataset.cf; keep(); this._renderControl(); }));
+    const flash = async (b, p) => { keep(); const ok = await p; b.classList.add(ok ? 'done' : 'fail'); setTimeout(() => b.classList.remove('done', 'fail'), 1200); };
+    e.over.querySelectorAll('[data-cv]').forEach((b) => b.addEventListener('click', (ev) => { ev.stopPropagation(); flash(b, this._call('cover', b.dataset.s, { entity_id: this._marker(b.dataset.cv).entity })); }));
+    e.over.querySelectorAll('[data-qg]').forEach((b) => b.addEventListener('click', () => flash(b, this._call('cover', b.dataset.s, { entity_id: c.cover_groups[Number(b.dataset.qg)].entity }))));
+    const q = e.over.querySelector('[data-q="lights"]');
+    if (q) q.addEventListener('click', () => flash(q, Promise.all(lightsOn.map((it) => { const d = it.m.entity.split('.')[0]; return this._call(['light', 'switch'].includes(d) ? d : 'homeassistant', 'turn_off', { entity_id: it.m.entity }); })).then((r) => r.every(Boolean))));
+    const hold = Number(c.hold_ms) || 500;
+    e.over.querySelectorAll('[data-ck]').forEach((r) => {
+      let t = null;
+      let held = false;
+      r.addEventListener('pointerdown', (ev) => {
+        if (ev.target.closest('button')) return;
+        held = false;
+        t = setTimeout(() => { held = true; const m = this._marker(r.dataset.ck); if (m && m.entity) this._moreInfo(m.entity); }, hold);
+      });
+      r.addEventListener('pointerup', (ev) => {
+        if (ev.target.closest('button')) return;
+        clearTimeout(t);
+        if (held) return;
+        keep();
+        const m = this._marker(r.dataset.ck);
+        const type = markerType(m, m.entity ? this._hass.states[m.entity] : null);
+        if (type === 'cover') { this._ctl = null; this._openMenu(m); return; }
+        this._tap(m);
+      });
+      r.addEventListener('pointerleave', () => clearTimeout(t));
+    });
+  }
+
   // ---------- Zeichnen ----------
 
   _render() {
@@ -507,6 +648,7 @@ class HaEgCard extends HTMLElement {
     const all = this.shadowRoot.querySelector('[data-fsum="all"]');
     if (all) all.textContent = 'Antippen schaltet · halten zeigt Details';
     if (this._menu) this._renderMenu(false);
+    if (this._ctl) this._renderControl();
   }
 
   static getStubConfig() {

@@ -35,6 +35,12 @@ Die Bilder zeigen ein ausgedachtes Musterhaus mit Beispielzuständen.
 
 ![Rollo-Menü](docs/vorschau-rollo-menue.png)
 
+### Alles steuern
+
+Der Knopf **Alles steuern** im Kopf öffnet eine Liste aller Nadeln, sortiert nach Licht, Rollos, Geräten und Türen/Fenster/Bewegung, wahlweise für alle Geschosse oder eines. So muss man nichts im Plan suchen. Oben stehen die Schnellknöpfe „Alle Lichter aus“ und die Rollo-Gruppen. Antippen einer Zeile wirkt wie Antippen der Nadel, Halten öffnet die Details. Mit `control: false` verschwindet der Knopf.
+
+![Alles steuern](docs/vorschau-steuern.png)
+
 ## Einbau
 
 1. In HACS als benutzerdefiniertes Repository hinzufügen (Typ „Dashboard“) und `ha-eg-card` installieren.
@@ -71,6 +77,7 @@ Alles in Metern, vom Hausplan abgelesen. **x** läuft von links nach rechts, **y
 | `view.wall_height` | Schnitthöhe der Wände | `0.8` |
 | `view.pin_height` | Höhe der Nadelköpfe, wenn `z` fehlt | `1.2` |
 | `view.text` | Faktor für Schrift und Nadeln | `1` |
+| `control` | Knopf „Alles steuern“ im Kopf | `true` |
 | `cover_groups` | Rollo-Gruppen im Rollo-Menü: Liste mit `entity`, `name` | – |
 | `actions` | Knöpfe im Kopf: Liste mit `name`, `icon`, `service`, `entity`, `data` | – |
 | `hold_ms` | Haltezeit für das Detailfenster | `500` |

@@ -10,10 +10,11 @@ const NOW = new Date('2026-12-16T19:44:00+01:00');
 const [cfgFile, prefix = 'docs/vorschau', statesFile] = process.argv.slice(2);
 const config = cfgFile ? JSON.parse(readFileSync(cfgFile, 'utf8')) : CONFIG;
 const states = statesFile ? JSON.parse(readFileSync(statesFile, 'utf8')) : demoStates(NOW);
-const menu = process.env.MENU; // z. B. MENU=0-6 öffnet das Rollo-Menü der Nadel 6 im Geschoss 0
+const menu = process.env.MENU; // z. B. MENU=0-6 öffnet das Rollo-Menü der Nadel 6 im Geschoss 0; CTL=0 lässt das Steuermenü weg
 
 const shots = [[`${prefix}.png`, false], [`${prefix}-dunkel.png`, true]];
 if (menu) shots.push([`${prefix}-rollo-menue.png`, false, menu]);
+if (process.env.CTL !== '0') shots.push([`${prefix}-steuern.png`, false, 'ctl'], [`${prefix}-steuern-dunkel.png`, true, 'ctl']);
 const browser = await chromium.launch();
 for (const [file, dark, open] of shots) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 1024 }, deviceScaleFactor: Number(process.env.DSF || 1), timezoneId: 'Europe/Berlin', locale: 'de-DE' });
@@ -34,7 +35,8 @@ for (const [file, dark, open] of shots) {
   if (open) {
     await page.evaluate((key) => {
       const el = document.querySelector('ha-eg-card');
-      el._openMenu(el._marker(key));
+      if (key === 'ctl') el._openControl();
+      else el._openMenu(el._marker(key));
     }, open);
     await page.waitForTimeout(200);
   }
