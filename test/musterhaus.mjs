@@ -17,9 +17,13 @@ const GROUND = [
   { from: [-5, 16], to: [14, 22], kind: 'street' },
   { from: [10, -4.5], to: [12.5, -2.5], height: 1.6 },
 ];
+// Garage: im EG offen (Tor vorn, man sieht hinein), im OG als Dach
+const GARAGE = { from: [9.5, 3.5], to: [12.5, 9.5], height: 0.8 };
 
 export const CONFIG = {
   title: 'Musterhaus',
+  sun: { entity: 'sun.sun', front_azimuth: 200, weather: 'weather.zuhause' },
+  energy: { solar: 'sensor.pv_leistung', soc: 'sensor.speicher_ladestand', battery: 'sensor.speicher_leistung', house: 'sensor.haus_verbrauch', grid_import: 'sensor.netz_bezug', grid_export: 'sensor.netz_einspeisung', navigation_path: '/energy/overview' },
   cover_groups: [
     { entity: 'cover.alle_rollos_eg', name: 'Alle Rollos EG' },
     { entity: 'cover.rollos_terrasse', name: 'Terrasse' },
@@ -63,7 +67,7 @@ export const CONFIG = {
         { name: 'Diele', pos: [4.7, 9.9] },
         { name: 'WC', pos: [8.0, 10.0] },
       ],
-      ground: GROUND,
+      ground: [...GROUND, { ...GARAGE, kind: 'paving', open: 'front' }],
       labels: [{ text: 'STRASSE', pos: [4.5, 17.2] }],
       markers: [
         { entity: 'light.wohnzimmer', name: 'Licht Wohnen', short: 'Wohnen', pos: [4.2, 3.6], z: 1.3, glow: [0.3, 0.3, 8.7, 6.0] },
@@ -76,6 +80,9 @@ export const CONFIG = {
         { entity: 'cover.rollo_kueche', name: 'Rollo Küche', pos: [1.8, 10.85], z: 0.6 },
         { entity: 'binary_sensor.garten_bewegung', name: 'Kamera Garten', short: 'Garten', pos: [8.4, -0.3], z: 2.2, icon: 'camera', cone: { direction: -120, spread: 80, length: 3.2 } },
         { entity: 'event.klingel', name: 'Klingel', pos: [4.55, 11.4], z: 1.2, icon: 'bell' },
+        { entity: 'binary_sensor.garagentor', name: 'Garagentor', pos: [11, 9.4], z: 0.9, icon: 'door' },
+        { entity: 'binary_sensor.garage_bewegung', name: 'Garage', pos: [11, 4], z: 1.0, icon: 'walk', cone: { direction: 90, spread: 50, length: 4 } },
+        { name: 'Speicher', pos: [8.2, 8.6], z: 1.2, icon: 'battery', value: 'sensor.speicher_ladestand', power: 'sensor.speicher_leistung' },
         { name: 'Wall Panel', pos: [3.62, 7.95], z: 1.6, icon: 'tablet', summary: false },
         { entity: 'sensor.server_status', name: 'Home Assistant', pos: [8.1, 7.0], z: 1.5, icon: 'server', status: 'sensor.server_status', navigation_path: '/wandpanel/system' },
       ],
@@ -83,7 +90,7 @@ export const CONFIG = {
     {
       name: 'OG',
       title: 'Obergeschoss',
-      ground: GROUND,
+      ground: [...GROUND, GARAGE],
       size: [W, D],
       wall: 0.3,
       openings: [
@@ -121,11 +128,17 @@ export const CONFIG = {
   ],
 };
 
-/** Beispielzustände für die Vorschau. */
-export function demoStates(now) {
+/** Beispielzustände für die Vorschau; day = sonniger Vormittag statt Abend. */
+export function demoStates(now, day = false) {
   const at = (min) => new Date(now.getTime() - min * 60000).toISOString();
   const s = (entity_id, state, attributes = {}, min = 30) => [entity_id, { entity_id, state, attributes, last_changed: at(min), last_updated: at(min) }];
   return Object.fromEntries([
+    s('sun.sun', day ? 'above_horizon' : 'below_horizon', { azimuth: day ? 140 : 290, elevation: day ? 12 : -25, next_rising: new Date(now.getTime() + 13 * 3600000).toISOString(), next_setting: new Date(now.getTime() + 6 * 3600000).toISOString() }),
+    s('weather.zuhause', day ? 'sunny' : 'clear-night'),
+    ...Object.entries({ pv_leistung: day ? 3400 : 0, speicher_leistung: day ? 2250 : -820, haus_verbrauch: day ? 640 : 850, netz_bezug: day ? 0 : 30, netz_einspeisung: day ? 510 : 0 }).map(([k, v]) => s(`sensor.${k}`, String(v), { unit_of_measurement: 'W' })),
+    s('sensor.speicher_ladestand', '69', { unit_of_measurement: '%' }),
+    s('binary_sensor.garagentor', 'off', { device_class: 'garage_door' }, 90),
+    s('binary_sensor.garage_bewegung', 'off', { device_class: 'motion' }, 60),
     s('light.wohnzimmer', 'on', { brightness: 178, color_mode: 'brightness' }),
     s('light.kueche', 'off'),
     s('switch.kochfeld', 'off'),

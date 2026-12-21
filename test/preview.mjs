@@ -6,10 +6,10 @@ import { CONFIG, demoStates } from './musterhaus.mjs';
 const { chromium } = createRequire(import.meta.url)('playwright');
 
 const card = readFileSync('dist/ha-eg-card.js', 'utf8');
-const NOW = new Date('2026-12-16T19:44:00+01:00');
+const NOW = new Date(process.env.NOW || '2026-12-16T19:44:00+01:00');
 const [cfgFile, prefix = 'docs/vorschau', statesFile] = process.argv.slice(2);
 const config = cfgFile ? JSON.parse(readFileSync(cfgFile, 'utf8')) : CONFIG;
-const states = statesFile ? JSON.parse(readFileSync(statesFile, 'utf8')) : demoStates(NOW);
+const states = statesFile ? JSON.parse(readFileSync(statesFile, 'utf8')) : demoStates(NOW, process.env.DAY === '1'); // DAY=1: sonniger Vormittag (dazu NOW passend setzen)
 const menu = process.env.MENU; // z. B. MENU=0-6 öffnet das Rollo-Menü der Nadel 6 im Geschoss 0; CTL=0 lässt das Steuermenü weg
 
 const shots = [[`${prefix}.png`, false], [`${prefix}-dunkel.png`, true]];

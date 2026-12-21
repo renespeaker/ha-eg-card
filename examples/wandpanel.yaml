@@ -10,6 +10,18 @@ cards:
   - type: "custom:ha-eg-card"
     theme: auto
     title: Musterhaus
+    sun:
+      entity: sun.sun
+      front_azimuth: 200
+      weather: weather.zuhause
+    energy:
+      solar: sensor.pv_leistung
+      soc: sensor.speicher_ladestand
+      battery: sensor.speicher_leistung
+      house: sensor.haus_verbrauch
+      grid_import: sensor.netz_bezug
+      grid_export: sensor.netz_einspeisung
+      navigation_path: /energy/overview
     cover_groups:
       - {entity: cover.alle_rollos_eg, name: Alle Rollos EG}
       - {entity: cover.rollos_terrasse, name: Terrasse}
@@ -57,6 +69,7 @@ cards:
           - {from: [9.5, 4], to: [12.5, 16], kind: paving}
           - {from: [-5, 16], to: [14, 22], kind: street}
           - {from: [10, -4.5], to: [12.5, -2.5], height: 1.6}
+          - {from: [9.5, 3.5], to: [12.5, 9.5], height: 0.8, kind: paving, open: front}
         labels:
           - {text: STRASSE, pos: [4.5, 17.2]}
         markers:
@@ -87,6 +100,17 @@ cards:
               spread: 80
               length: 3.2
           - {entity: event.klingel, name: Klingel, pos: [4.55, 11.4], z: 1.2, icon: bell}
+          - {entity: binary_sensor.garagentor, name: Garagentor, pos: [11, 9.4], z: 0.9, icon: door}
+          - entity: binary_sensor.garage_bewegung
+            name: Garage
+            pos: [11, 4]
+            z: 1
+            icon: walk
+            cone:
+              direction: 90
+              spread: 50
+              length: 4
+          - {name: Speicher, pos: [8.2, 8.6], z: 1.2, icon: battery, value: sensor.speicher_ladestand, power: sensor.speicher_leistung}
           - {name: Wall Panel, pos: [3.62, 7.95], z: 1.6, icon: tablet, summary: false}
           - {entity: sensor.server_status, name: Home Assistant, pos: [8.1, 7], z: 1.5, icon: server, status: sensor.server_status, navigation_path: /wandpanel/system}
       - name: OG
@@ -102,6 +126,7 @@ cards:
           - {from: [9.5, 4], to: [12.5, 16], kind: paving}
           - {from: [-5, 16], to: [14, 22], kind: street}
           - {from: [10, -4.5], to: [12.5, -2.5], height: 1.6}
+          - {from: [9.5, 3.5], to: [12.5, 9.5], height: 0.8}
         size: [9, 11]
         wall: 0.3
         openings:
