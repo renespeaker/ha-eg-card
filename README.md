@@ -6,12 +6,17 @@ Grundriss fürs Wall Panel: das Haus als aufgeschnittenes 3-D-Puppenhaus, Erdges
 
 ![Vorschau dunkel](docs/vorschau-dunkel.png)
 
+![Vorschau am Tag](docs/vorschau-tag.png)
+
 Die Bilder zeigen ein ausgedachtes Musterhaus mit Beispielzuständen.
 
 ## Was die Karte zeigt
 
 - **Kopf** wie bei den anderen Wall-Panel-Karten: Zustand des Hauses („Terrassentür offen“, „Bewegung“, „Alles zu“), darunter was gerade an ist, rechts eine Übersicht (Lichter an, offen, Bewegung, Rollos unten, Geräte laufen).
 - **Grundriss** je Geschoss, Wände auf Brüstungshöhe aufgeschnitten, Fenster als Glas, Treppe, Möbel und Raumnamen.
+- **Energiezeile** (mit `energy`): Solar, Speicher (Ladestand, lädt oder entlädt), Hausverbrauch und Netz (Bezug oder Einspeisung).
+- **Sonne** (mit `sun`): Ein Sonnensymbol wandert am Bildrand um das Haus, dorthin, wo die Sonne gerade steht. Fenster mit direkter Sonne leuchten. Bei bewölktem Himmel ist das Symbol blass und kein Fenster leuchtet.
+- **Nachtansicht** (mit `sun`): Nach der Dämmerung werden die Pläne dunkel, und Räume mit Licht leuchten kräftiger, auch im hellen Thema.
 - **Nadeln** mit Farben, die auf allen Karten dasselbe bedeuten:
 
 | Was | Aussehen |
@@ -77,6 +82,9 @@ Alles in Metern, vom Hausplan abgelesen. **x** läuft von links nach rechts, **y
 | `view.wall_height` | Schnitthöhe der Wände | `0.8` |
 | `view.pin_height` | Höhe der Nadelköpfe, wenn `z` fehlt | `1.2` |
 | `view.text` | Faktor für Schrift und Nadeln | `1` |
+| `energy` | Energiezeile: Entitäten `solar`, `soc` (Ladestand), `battery` (Speicherleistung: plus lädt, minus entlädt), `house`, `grid_import`, `grid_export`. `invert_battery: true` dreht das Vorzeichen, `navigation_path` ist das Ziel beim Antippen. Was fehlt, erscheint nicht | – |
+| `sun` | Sonne im Plan: `entity` (Standard `sun.sun`), `front_azimuth` (Himmelsrichtung der Straßenseite in Grad: 90 Ost, 180 Süd, 270 West; Standard `180`), `weather` (Wetter-Entität, damit bei Wolken kein Fenster leuchtet), `min_elevation` (ab dieser Sonnenhöhe zählt direkte Sonne, Standard `3`) | – |
+| `night` | Nachtansicht: `false` aus, `true` immer an | folgt `sun` |
 | `control` | Knopf „Alles steuern“ im Kopf | `true` |
 | `cover_groups` | Rollo-Gruppen im Rollo-Menü: Liste mit `entity`, `name` | – |
 | `actions` | Knöpfe im Kopf: Liste mit `name`, `icon`, `service`, `entity`, `data` | – |
@@ -100,7 +108,7 @@ Alles in Metern, vom Hausplan abgelesen. **x** läuft von links nach rechts, **y
 | `holes` | Aussparungen im Boden (Treppenauge) als Liste von Punkten |
 | `rooms` | Raumnamen: `name`, `pos`, `small` |
 | `labels` | weitere Beschriftungen: `text`, `pos` |
-| `ground` | Außenbereich, leicht angedeutet: Flächen mit `from`/`to` oder `poly` und `kind` (`lawn` Rasen, `bed` Beet, `paving` Pflaster, `terrace` Terrasse, `street` Straße). Mit `height` wird daraus ein flacher Block (Garage, Gartenhaus). Zählt nicht zur Bildgröße, der Plan bleibt so groß wie ohne. |
+| `ground` | Außenbereich, leicht angedeutet: Flächen mit `from`/`to` oder `poly` und `kind` (`lawn` Rasen, `bed` Beet, `paving` Pflaster, `terrace` Terrasse, `street` Straße). Mit `height` wird daraus ein flacher Block (Garage, Gartenhaus), mit `open` (`front`, `back`, `left`, `right`) eine Garage ohne Dach, die an dieser Seite offen ist. Zählt nicht zur Bildgröße, der Plan bleibt so groß wie ohne. |
 | `markers` | Nadeln, siehe unten |
 
 ### Nadel
@@ -111,11 +119,12 @@ Alles in Metern, vom Hausplan abgelesen. **x** läuft von links nach rechts, **y
 | `name`, `short` | Beschriftung und Kurzname für den Kopf |
 | `pos`, `z` | Lage am Boden und Höhe des Nadelkopfs |
 | `anchor` | Seite der Beschriftung fest auf `left` oder `right`. Ohne Angabe ordnet die Karte selbst: Namen stehen nach außen, und wo sie etwas verdecken würden, wechseln sie die Seite oder rücken etwas hoch oder runter |
-| `type` | wird erkannt; setzen, wenn es nicht passt: `light`, `switch`, `cover`, `motion`, `opening`, `bell`, `appliance`, `info` (z. B. `type: light` für einen Lichtschalter, der als `switch.` angelegt ist) |
+| `type` | wird erkannt; setzen, wenn es nicht passt: `light`, `switch`, `cover`, `motion`, `opening`, `bell`, `appliance`, `info` (z. B. `type: light` für einen Lichtschalter, der als `switch.` angelegt ist). `type: motion` geht auch mit `image.` oder `event.`, wenn deren Zustand der Zeitpunkt der letzten Bewegung ist |
 | `icon` | `bulb`, `blinds`, `camera`, `walk`, `door`, `window`, `washer`, `dishwasher`, `stove`, `oven`, `server`, `battery`, `tablet`, `bell`, `plug`, `switch`, `dot` oder ein passender `mdi:`-Name |
 | `glow` | Raum, der bei Licht an leuchtet: `[x0, y0, x1, y1]` |
 | `cone` | Sichtkegel bei Bewegung: `direction` (Grad im Plan: 0 = nach rechts, 90 = nach vorn, -90 = nach hinten), `spread`, `length`, `always` |
 | `value` | Entität, deren Wert unter dem Namen steht (Leistung, Ladestand) |
+| `power` | nur ohne `entity`: Speicherleistung, zeigt „lädt“ oder „entlädt“ neben `value`, der Ring zeigt den Ladestand; `invert_power: true` dreht das Vorzeichen |
 | `status` | Entität, deren Zustand die Farbe bestimmt (`ok`, `warn`, `Fehler` …) |
 | `operation`, `progress`, `finish` | Hausgeräte: Betriebszustand, Fortschritt in %, Endzeit |
 | `schedule` | Rollo: Entität mit dem Zeitplan, steht im Rollo-Menü |

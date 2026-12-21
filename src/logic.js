@@ -282,6 +282,20 @@ function innerWalls(sc, fl, H) {
   }
 }
 
+/** Nebengebäude ohne Dach (Garage, Carport): Wände ringsum, die Seite `open` bleibt frei. */
+function openBlock(sc, g, h) {
+  const [x0, y0, x1, y1] = rect(g.from, g.to);
+  const t = num(g.wall, 0.15);
+  const sides = {
+    back: [x0, y0, x1, y0 + t],
+    left: [x0, y0 + t, x0 + t, y1 - t],
+    right: [x1 - t, y0 + t, x1, y1 - t],
+    front: [x0, y1 - t, x1, y1],
+  };
+  if (!sides[g.open]) throw new Error('ha-eg-card: "ground.open" muss front, back, left oder right sein');
+  for (const k of Object.keys(sides)) if (k !== g.open) sc.box(sides[k][0], sides[k][1], sides[k][2], sides[k][3], 0, h, 'ob');
+}
+
 const polyOf = (item, name) => {
   if (Array.isArray(item.poly)) return item.poly.map((p) => pair(p, `${name}.poly`));
   const [x0, y0, x1, y1] = rect(item.from, item.to);
@@ -418,7 +432,7 @@ export function floorLayers(fl, view = DEFAULT_VIEW) {
   const under = [];
   // Außenbereich nur angedeutet: Rasen, Pflaster, Terrasse, Straße; zählt nicht zum Bildausschnitt
   for (const g of fl.ground) {
-    if (num(g.height, 0) > 0) continue;
+    if (num(g.height, 0) > 0 && !g.open) continue;
     const kind = ['lawn', 'paving', 'terrace', 'street', 'bed'].includes(g.kind) ? g.kind : 'paving';
     under.push(`<polygon class="gd gd-${kind}" points="${pts(polyOf(g, 'ground').map(([x, y]) => P(x, y)))}"/>`);
   }
@@ -455,7 +469,8 @@ export function floorLayers(fl, view = DEFAULT_VIEW) {
   }
   for (const g of fl.ground) {
     const hgt = num(g.height, 0);
-    if (hgt > 0) sc.prism(polyOf(g, 'ground'), 0, Math.min(hgt, H), 'ob');
+    if (hgt > 0 && g.open) openBlock(sc, g, Math.min(hgt, H));
+    else if (hgt > 0) sc.prism(polyOf(g, 'ground'), 0, Math.min(hgt, H), 'ob');
   }
   for (const fu of fl.furniture) sc.prism(polyOf(fu, 'furniture'), 0, Math.min(num(fu.height, 0.9), H + 0.2), 'fu');
   for (const mk of fl.marks) {
@@ -481,6 +496,140 @@ export function floorLayers(fl, view = DEFAULT_VIEW) {
   return { under: under.join(''), scene: sc.render(), labels: labels.join('') };
 }
 
+// ---------- Energie ----------
+
+/** Leistung in Watt aus einer Entität (W, kW oder MW), sonst null. */
+export function watts(st) {
+  if (!st || ['unknown', 'unavailable', ''].includes(st.state) || !Number.isFinite(Number(st.state))) return null;
+  const unit = String((st.attributes && st.attributes.unit_of_measurement) || 'W');
+  return Number(st.state) * ({ kW: 1000, MW: 1e6 }[unit] || 1);
+}
+
+/** „369 W“, ab 1000 W „1,4 kW“. */
+export function powerText(w) {
+  if (w === null || w === undefined) return '–';
+  const a = Math.abs(w);
+  return a < 999.5 ? `${Math.round(a)} W` : `${(a / 1000).toFixed(1).replace('.', ',')} kW`;
+}
+
+const IDLE_W = 30;
+/** Speicherleistung in Worte: plus = lädt, minus = entlädt. */
+const batteryFlow = (w) => (w === null ? '' : Math.abs(w) < IDLE_W ? 'ruht' : `${w > 0 ? 'lädt' : 'entlädt'} ${powerText(w)}`);
+
+/**
+ * Kacheln der Energiezeile: Solar, Speicher, Haus, Netz. Nur was eingerichtet ist, erscheint.
+ * energy: { solar, soc, battery, house, grid_import, grid_export, invert_battery }
+ */
+export function energyTiles(en, states) {
+  if (!en) return [];
+  const w = (k) => (en[k] ? watts(states[en[k]]) : null);
+  const out = [];
+  if (en.solar) {
+    const v = w('solar');
+    out.push({ key: 'solar', name: 'Solar', value: powerText(v), sub: v === null ? 'kein Wert' : v < IDLE_W ? 'keine Sonne' : 'erzeugt', on: v !== null && v >= IDLE_W });
+  }
+  if (en.battery || en.soc) {
+    const b = w('battery');
+    const v = b === null ? null : en.invert_battery ? -b : b;
+    const soc = en.soc ? valueText(states[en.soc]) : '';
+    out.push({ key: 'battery', name: 'Speicher', value: soc || powerText(v), sub: v === null ? (soc ? '' : 'kein Wert') : batteryFlow(v), on: v !== null && Math.abs(v) >= IDLE_W });
+  }
+  if (en.house) {
+    const v = w('house');
+    out.push({ key: 'house', name: 'Haus', value: powerText(v), sub: v === null ? 'kein Wert' : 'verbraucht', on: false });
+  }
+  if (en.grid_import || en.grid_export) {
+    const i = w('grid_import');
+    const e = w('grid_export');
+    const v = i === null && e === null ? null : Math.abs(i || 0) - Math.abs(e || 0);
+    out.push({ key: 'grid', name: 'Netz', value: powerText(v), sub: v === null ? 'kein Wert' : Math.abs(v) < IDLE_W ? 'kaum Bezug' : v > 0 ? 'Bezug' : 'Einspeisung', on: v !== null && Math.abs(v) >= IDLE_W });
+  }
+  return out;
+}
+
+// ---------- Sonne ----------
+
+const CLEAR = ['sunny', 'partlycloudy', 'windy'];
+
+/**
+ * Sonnenstand aus sun.sun. sun: { entity, front_azimuth, weather, min_elevation }.
+ * front_azimuth ist die Himmelsrichtung der Straßenseite in Grad (0 Nord, 90 Ost, 180 Süd, 270 West).
+ * Liefert { up, night, elevation, dir: [dx, dy] im Plan (zur Sonne hin), direct, next } oder null.
+ */
+export function sunState(cfg, states) {
+  if (!cfg) return null;
+  const st = states[cfg.entity || 'sun.sun'];
+  if (!st || !st.attributes) return null;
+  const az = num(st.attributes.azimuth, NaN);
+  const el = num(st.attributes.elevation, NaN);
+  if (!Number.isFinite(az) || !Number.isFinite(el)) return null;
+  const a = ((az - num(cfg.front_azimuth, 180)) * Math.PI) / 180;
+  const w = cfg.weather ? states[cfg.weather] : null;
+  // Ohne Wetter-Entität (oder ohne Wert) gilt der Himmel als frei
+  const clear = !w || ['unknown', 'unavailable'].includes(w.state) || CLEAR.includes(w.state);
+  const up = el > 0;
+  return {
+    up,
+    night: el < -4,
+    azimuth: az,
+    elevation: el,
+    dir: [-Math.sin(a), Math.cos(a)],
+    clear,
+    direct: el >= num(cfg.min_elevation, 3) && clear,
+    next: up ? st.attributes.next_setting : st.attributes.next_rising,
+  };
+}
+
+const NORMAL = { front: [0, 1], back: [0, -1], left: [-1, 0], right: [1, 0] };
+
+/** Scheint die Sonne auf diese Hausseite? Streiflicht unter etwa 6 Grad zählt nicht. */
+export const sunOnSide = (sun, side) => Boolean(sun && sun.direct && NORMAL[side] && NORMAL[side][0] * sun.dir[0] + NORMAL[side][1] * sun.dir[1] > 0.1);
+
+/** Fenster und Glastüren mit direkter Sonne: leuchtender Streifen auf der Schnittkante. */
+export function sunWindowsSvg(fl, sun, pr, view) {
+  const H = num(view.wall_height, 0.8);
+  const { w, d, t } = fl;
+  return fl.openings.filter((o) => o.type !== 'door' && sunOnSide(sun, o.side)).map((o) => {
+    const a = num(o.from, 0);
+    const b = num(o.to, a);
+    const q = {
+      front: [[a, d - t], [b, d - t], [b, d], [a, d]],
+      back: [[a, 0], [b, 0], [b, t], [a, t]],
+      left: [[0, a], [t, a], [t, b], [0, b]],
+      right: [[w - t, a], [w, a], [w, b], [w - t, b]],
+    }[o.side].map(([x, y]) => pr.P(x, y, H));
+    return `<polygon class="sunw0" points="${pts(q)}"/><polygon class="sunw" points="${pts(q)}"/>`;
+  }).join('');
+}
+
+/** Sonnensymbol am Bildrand, in der Richtung, aus der die Sonne gerade scheint. Nachts leer. */
+export function sunSvg(fl, sun, pr, vb) {
+  if (!sun || !sun.up) return '';
+  const m = 0.62;
+  const [CX, CY] = pr.P(fl.w / 2, fl.d / 2, 0);
+  const far = pr.P(fl.w / 2 + sun.dir[0] * 100, fl.d / 2 + sun.dir[1] * 100, 0);
+  const dx = far[0] - CX;
+  const dy = far[1] - CY;
+  const kx = Math.abs(dx) < 1e-6 ? Infinity : ((dx > 0 ? vb[0] + vb[2] - m : vb[0] + m) - CX) / dx;
+  const ky = Math.abs(dy) < 1e-6 ? Infinity : ((dy > 0 ? vb[1] + vb[3] - m : vb[1] + m) - CY) / dy;
+  const k = Math.min(kx, ky);
+  const X = CX + dx * k;
+  const Y = CY + dy * k;
+  const rays = [];
+  for (let i = 0; i < 8; i++) {
+    const a = (i * Math.PI) / 4;
+    rays.push(`M${f(X + 0.33 * Math.cos(a))},${f(Y + 0.33 * Math.sin(a))} L${f(X + 0.45 * Math.cos(a))},${f(Y + 0.45 * Math.sin(a))}`);
+  }
+  return `<g class="sun${sun.clear ? '' : ' dim'}"><circle class="sunh" cx="${f(X)}" cy="${f(Y)}" r="0.58"/><circle class="sunc" cx="${f(X)}" cy="${f(Y)}" r="0.24"/><path class="sunr" d="${rays.join(' ')}"/></g>`;
+}
+
+/** Kachel „Sonne“: scheint sie, und bis wann bzw. ab wann. */
+export function sunTile(sun, now) {
+  if (!sun) return null;
+  const c = clock(sun.next, now);
+  return { key: 'sun', name: 'Sonne', value: sun.up ? (sun.clear ? 'scheint' : 'bewölkt') : 'untergegangen', sub: c ? `${sun.up ? 'Untergang' : 'Aufgang'} ${c}` : '', on: sun.up && sun.clear };
+}
+
 // ---------- Nadeln: Art und Zustand ----------
 
 const MOTION = ['motion', 'occupancy', 'presence', 'moving'];
@@ -503,6 +652,9 @@ export function markerType(m, st) {
   }
   return 'info';
 }
+
+/** Entitäten, deren Zustand der Zeitpunkt des letzten Ereignisses ist (Bild der letzten Bewegung, Ereignis). */
+const stamped = (m) => ['image', 'event'].includes(String(m.entity).split('.')[0]);
 
 /** Rollo-Stellung in Prozent offen (100 = ganz offen) oder null. */
 export function coverPosition(st) {
@@ -556,7 +708,13 @@ export function markerState(m, states, now, opts = {}) {
   const val = m.value ? valueText(states[m.value]) : '';
   if (!m.entity) {
     r.tone = m.status ? statusTone(states[m.status] && states[m.status].state) : m.tone || 'panel';
-    r.sub = val;
+    if (m.power) {
+      const raw = watts(states[m.power]);
+      const w = raw === null ? null : m.invert_power ? -raw : raw;
+      r.sub = [val, batteryFlow(w)].filter(Boolean).join(' · ');
+      const soc = m.value && states[m.value] ? Number(states[m.value].state) : NaN;
+      if (Number.isFinite(soc)) r.ring = Math.max(0, Math.min(1, soc / 100));
+    } else r.sub = val;
     return r;
   }
   if (!st) {
@@ -564,7 +722,7 @@ export function markerState(m, states, now, opts = {}) {
     r.sub = 'fehlt';
     return r;
   }
-  if (st.state === 'unavailable' || (st.state === 'unknown' && type !== 'bell')) {
+  if (st.state === 'unavailable' || (st.state === 'unknown' && type !== 'bell' && !stamped(m))) {
     r.missing = true;
     r.sub = 'nicht erreichbar';
     return r;
@@ -604,6 +762,17 @@ export function markerState(m, states, now, opts = {}) {
       break;
     }
     case 'motion': {
+      if (stamped(m)) {
+        const at = new Date(st.state).getTime();
+        const age = nowMs - at;
+        if (Number.isFinite(at) && age < recent && age >= -60000) {
+          r.tone = 'motion';
+          r.active = age < 60000;
+          r.pulse = r.active;
+          r.sub = r.active ? 'Bewegung' : ago(at, now);
+        }
+        break;
+      }
       const since = nowMs - new Date(st.last_changed).getTime();
       if (on) {
         r.tone = 'motion';

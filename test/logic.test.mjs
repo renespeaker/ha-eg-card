@@ -20,6 +20,14 @@ import {
   glowSvg,
   iconName,
   overview,
+  watts,
+  powerText,
+  energyTiles,
+  sunState,
+  sunOnSide,
+  sunWindowsSvg,
+  sunSvg,
+  sunTile,
 } from '../src/logic.js';
 import { CONFIG, demoStates } from './musterhaus.mjs';
 
@@ -286,4 +294,65 @@ test('Zusammenfassung im Kopf', () => {
   assert.equal(ruhig.level, 'good');
   assert.equal(ruhig.headline, 'Alles zu');
   assert.ok(ruhig.missing > 0);
+});
+
+test('Energie: Leistung, Speicherrichtung und Netz', () => {
+  const w = (id, v, unit = 'W') => st(id, String(v), { unit_of_measurement: unit });
+  assert.equal(watts(w('sensor.a', 1.5, 'kW')), 1500);
+  assert.equal(watts(st('sensor.a', 'unavailable')), null);
+  assert.equal(powerText(369), '369 W');
+  assert.equal(powerText(999.6), '1,0 kW');
+  const en = { solar: 's', soc: 'soc', battery: 'b', house: 'h', grid_import: 'i', grid_export: 'e' };
+  const tag = energyTiles(en, { s: w('s', 3.4, 'kW'), soc: st('soc', '69', { unit_of_measurement: '%' }), b: w('b', 2250), h: w('h', 640), i: w('i', 0), e: w('e', 510) });
+  assert.deepEqual(tag.map((t) => [t.name, t.value, t.sub]), [['Solar', '3,4 kW', 'erzeugt'], ['Speicher', '69 %', 'lädt 2,3 kW'], ['Haus', '640 W', 'verbraucht'], ['Netz', '510 W', 'Einspeisung']]);
+  assert.equal(energyTiles({ battery: 'b' }, { b: w('b', -369) })[0].sub, 'entlädt 369 W');
+  assert.equal(energyTiles({ battery: 'b', invert_battery: true }, { b: w('b', -369) })[0].sub, 'lädt 369 W');
+  assert.equal(energyTiles({ battery: 'b' }, { b: w('b', 5) })[0].sub, 'ruht');
+  assert.equal(energyTiles({ solar: 's' }, {})[0].sub, 'kein Wert');
+  assert.deepEqual(energyTiles(undefined, {}), []);
+  const pin = markerState({ name: 'Speicher', value: 'soc', power: 'b' }, { soc: st('soc', '69', { unit_of_measurement: '%' }), b: w('b', -369) }, now);
+  assert.deepEqual([pin.sub, pin.ring], ['69 % · entlädt 369 W', 0.69]);
+});
+
+test('Sonne: Richtung im Plan, Fenster, Nacht', () => {
+  const sun = (azimuth, elevation, weather = 'sunny') => sunState({ front_azimuth: 180, weather: 'w' }, { 'sun.sun': st('sun.sun', 'x', { azimuth, elevation, next_setting: '2026-12-16T15:26:00Z', next_rising: '2026-12-17T07:31:00Z' }), w: st('w', weather) });
+  const sides = (s) => ['front', 'back', 'left', 'right'].filter((k) => sunOnSide(s, k));
+  // Straße nach Süden: von vorn gesehen liegt Osten rechts, Westen links
+  assert.deepEqual(sides(sun(180, 20)), ['front']);
+  assert.deepEqual(sides(sun(90, 20)), ['right']);
+  assert.deepEqual(sides(sun(270, 20)), ['left']);
+  assert.deepEqual(sides(sun(135, 20)), ['front', 'right']);
+  assert.deepEqual(sides(sun(180, 20, 'cloudy')), []);
+  assert.deepEqual(sides(sun(180, 1)), [], 'zu tief');
+  assert.equal(sun(180, -2).night, false, 'Dämmerung');
+  assert.equal(sun(180, -5).night, true);
+  assert.equal(sunState({}, {}), null);
+  assert.equal(sunState(undefined, {}), null);
+  const c = normalizeConfig(CONFIG);
+  const pr = projection(9, 11, c.view);
+  assert.match(sunWindowsSvg(c.floors[0], sun(180, 20), pr, c.view), /class="sunw"/);
+  assert.equal(sunWindowsSvg(c.floors[0], sun(180, -20), pr, c.view), '');
+  assert.match(sunSvg(c.floors[0], sun(180, 20, 'cloudy'), pr, [0, 0, 10, 10]), /class="sun dim"/);
+  assert.equal(sunSvg(c.floors[0], sun(180, -5), pr, [0, 0, 10, 10]), '');
+  assert.equal(sunTile(sun(180, 20), now).value, 'scheint');
+  assert.match(sunTile(sun(0, -20), now).sub, /^Aufgang/);
+});
+
+test('Bewegung aus Zeitstempel (Bild oder Ereignis)', () => {
+  const m = { entity: 'image.tuer', type: 'motion' };
+  const s = (sek) => markerState(m, { 'image.tuer': st('image.tuer', new Date(new Date(now).getTime() - sek * 1000).toISOString()) }, now);
+  assert.deepEqual([s(20).active, s(20).sub], [true, 'Bewegung']);
+  assert.deepEqual([s(130).active, s(130).tone], [false, 'motion']);
+  assert.equal(s(4000).tone, 'off');
+  assert.equal(markerState(m, { 'image.tuer': st('image.tuer', 'unknown') }, now).missing, false);
+});
+
+test('Offene Garage', () => {
+  const g = (x) => normalizeConfig({ floors: [{ size: [8, 10], ground: [{ from: [9, 1], to: [12, 8], height: 0.8, ...x }] }] });
+  const zu = g({});
+  const offen = g({ open: 'front' });
+  assert.notEqual(floorLayers(zu.floors[0], zu.view).scene, floorLayers(offen.floors[0], offen.view).scene);
+  assert.match(floorLayers(offen.floors[0], offen.view).under, /gd-paving/);
+  const falsch = g({ open: 'vorn' });
+  assert.throws(() => floorLayers(falsch.floors[0], falsch.view), /ground\.open/);
 });

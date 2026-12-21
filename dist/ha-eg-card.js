@@ -284,6 +284,20 @@ function innerWalls(sc, fl, H) {
   }
 }
 
+/** Nebengebäude ohne Dach (Garage, Carport): Wände ringsum, die Seite `open` bleibt frei. */
+function openBlock(sc, g, h) {
+  const [x0, y0, x1, y1] = rect(g.from, g.to);
+  const t = num(g.wall, 0.15);
+  const sides = {
+    back: [x0, y0, x1, y0 + t],
+    left: [x0, y0 + t, x0 + t, y1 - t],
+    right: [x1 - t, y0 + t, x1, y1 - t],
+    front: [x0, y1 - t, x1, y1],
+  };
+  if (!sides[g.open]) throw new Error('ha-eg-card: "ground.open" muss front, back, left oder right sein');
+  for (const k of Object.keys(sides)) if (k !== g.open) sc.box(sides[k][0], sides[k][1], sides[k][2], sides[k][3], 0, h, 'ob');
+}
+
 const polyOf = (item, name) => {
   if (Array.isArray(item.poly)) return item.poly.map((p) => pair(p, `${name}.poly`));
   const [x0, y0, x1, y1] = rect(item.from, item.to);
@@ -420,7 +434,7 @@ function floorLayers(fl, view = DEFAULT_VIEW) {
   const under = [];
   // Außenbereich nur angedeutet: Rasen, Pflaster, Terrasse, Straße; zählt nicht zum Bildausschnitt
   for (const g of fl.ground) {
-    if (num(g.height, 0) > 0) continue;
+    if (num(g.height, 0) > 0 && !g.open) continue;
     const kind = ['lawn', 'paving', 'terrace', 'street', 'bed'].includes(g.kind) ? g.kind : 'paving';
     under.push(`<polygon class="gd gd-${kind}" points="${pts(polyOf(g, 'ground').map(([x, y]) => P(x, y)))}"/>`);
   }
@@ -457,7 +471,8 @@ function floorLayers(fl, view = DEFAULT_VIEW) {
   }
   for (const g of fl.ground) {
     const hgt = num(g.height, 0);
-    if (hgt > 0) sc.prism(polyOf(g, 'ground'), 0, Math.min(hgt, H), 'ob');
+    if (hgt > 0 && g.open) openBlock(sc, g, Math.min(hgt, H));
+    else if (hgt > 0) sc.prism(polyOf(g, 'ground'), 0, Math.min(hgt, H), 'ob');
   }
   for (const fu of fl.furniture) sc.prism(polyOf(fu, 'furniture'), 0, Math.min(num(fu.height, 0.9), H + 0.2), 'fu');
   for (const mk of fl.marks) {
@@ -483,6 +498,140 @@ function floorLayers(fl, view = DEFAULT_VIEW) {
   return { under: under.join(''), scene: sc.render(), labels: labels.join('') };
 }
 
+// ---------- Energie ----------
+
+/** Leistung in Watt aus einer Entität (W, kW oder MW), sonst null. */
+function watts(st) {
+  if (!st || ['unknown', 'unavailable', ''].includes(st.state) || !Number.isFinite(Number(st.state))) return null;
+  const unit = String((st.attributes && st.attributes.unit_of_measurement) || 'W');
+  return Number(st.state) * ({ kW: 1000, MW: 1e6 }[unit] || 1);
+}
+
+/** „369 W“, ab 1000 W „1,4 kW“. */
+function powerText(w) {
+  if (w === null || w === undefined) return '–';
+  const a = Math.abs(w);
+  return a < 999.5 ? `${Math.round(a)} W` : `${(a / 1000).toFixed(1).replace('.', ',')} kW`;
+}
+
+const IDLE_W = 30;
+/** Speicherleistung in Worte: plus = lädt, minus = entlädt. */
+const batteryFlow = (w) => (w === null ? '' : Math.abs(w) < IDLE_W ? 'ruht' : `${w > 0 ? 'lädt' : 'entlädt'} ${powerText(w)}`);
+
+/**
+ * Kacheln der Energiezeile: Solar, Speicher, Haus, Netz. Nur was eingerichtet ist, erscheint.
+ * energy: { solar, soc, battery, house, grid_import, grid_export, invert_battery }
+ */
+function energyTiles(en, states) {
+  if (!en) return [];
+  const w = (k) => (en[k] ? watts(states[en[k]]) : null);
+  const out = [];
+  if (en.solar) {
+    const v = w('solar');
+    out.push({ key: 'solar', name: 'Solar', value: powerText(v), sub: v === null ? 'kein Wert' : v < IDLE_W ? 'keine Sonne' : 'erzeugt', on: v !== null && v >= IDLE_W });
+  }
+  if (en.battery || en.soc) {
+    const b = w('battery');
+    const v = b === null ? null : en.invert_battery ? -b : b;
+    const soc = en.soc ? valueText(states[en.soc]) : '';
+    out.push({ key: 'battery', name: 'Speicher', value: soc || powerText(v), sub: v === null ? (soc ? '' : 'kein Wert') : batteryFlow(v), on: v !== null && Math.abs(v) >= IDLE_W });
+  }
+  if (en.house) {
+    const v = w('house');
+    out.push({ key: 'house', name: 'Haus', value: powerText(v), sub: v === null ? 'kein Wert' : 'verbraucht', on: false });
+  }
+  if (en.grid_import || en.grid_export) {
+    const i = w('grid_import');
+    const e = w('grid_export');
+    const v = i === null && e === null ? null : Math.abs(i || 0) - Math.abs(e || 0);
+    out.push({ key: 'grid', name: 'Netz', value: powerText(v), sub: v === null ? 'kein Wert' : Math.abs(v) < IDLE_W ? 'kaum Bezug' : v > 0 ? 'Bezug' : 'Einspeisung', on: v !== null && Math.abs(v) >= IDLE_W });
+  }
+  return out;
+}
+
+// ---------- Sonne ----------
+
+const CLEAR = ['sunny', 'partlycloudy', 'windy'];
+
+/**
+ * Sonnenstand aus sun.sun. sun: { entity, front_azimuth, weather, min_elevation }.
+ * front_azimuth ist die Himmelsrichtung der Straßenseite in Grad (0 Nord, 90 Ost, 180 Süd, 270 West).
+ * Liefert { up, night, elevation, dir: [dx, dy] im Plan (zur Sonne hin), direct, next } oder null.
+ */
+function sunState(cfg, states) {
+  if (!cfg) return null;
+  const st = states[cfg.entity || 'sun.sun'];
+  if (!st || !st.attributes) return null;
+  const az = num(st.attributes.azimuth, NaN);
+  const el = num(st.attributes.elevation, NaN);
+  if (!Number.isFinite(az) || !Number.isFinite(el)) return null;
+  const a = ((az - num(cfg.front_azimuth, 180)) * Math.PI) / 180;
+  const w = cfg.weather ? states[cfg.weather] : null;
+  // Ohne Wetter-Entität (oder ohne Wert) gilt der Himmel als frei
+  const clear = !w || ['unknown', 'unavailable'].includes(w.state) || CLEAR.includes(w.state);
+  const up = el > 0;
+  return {
+    up,
+    night: el < -4,
+    azimuth: az,
+    elevation: el,
+    dir: [-Math.sin(a), Math.cos(a)],
+    clear,
+    direct: el >= num(cfg.min_elevation, 3) && clear,
+    next: up ? st.attributes.next_setting : st.attributes.next_rising,
+  };
+}
+
+const NORMAL = { front: [0, 1], back: [0, -1], left: [-1, 0], right: [1, 0] };
+
+/** Scheint die Sonne auf diese Hausseite? Streiflicht unter etwa 6 Grad zählt nicht. */
+const sunOnSide = (sun, side) => Boolean(sun && sun.direct && NORMAL[side] && NORMAL[side][0] * sun.dir[0] + NORMAL[side][1] * sun.dir[1] > 0.1);
+
+/** Fenster und Glastüren mit direkter Sonne: leuchtender Streifen auf der Schnittkante. */
+function sunWindowsSvg(fl, sun, pr, view) {
+  const H = num(view.wall_height, 0.8);
+  const { w, d, t } = fl;
+  return fl.openings.filter((o) => o.type !== 'door' && sunOnSide(sun, o.side)).map((o) => {
+    const a = num(o.from, 0);
+    const b = num(o.to, a);
+    const q = {
+      front: [[a, d - t], [b, d - t], [b, d], [a, d]],
+      back: [[a, 0], [b, 0], [b, t], [a, t]],
+      left: [[0, a], [t, a], [t, b], [0, b]],
+      right: [[w - t, a], [w, a], [w, b], [w - t, b]],
+    }[o.side].map(([x, y]) => pr.P(x, y, H));
+    return `<polygon class="sunw0" points="${pts(q)}"/><polygon class="sunw" points="${pts(q)}"/>`;
+  }).join('');
+}
+
+/** Sonnensymbol am Bildrand, in der Richtung, aus der die Sonne gerade scheint. Nachts leer. */
+function sunSvg(fl, sun, pr, vb) {
+  if (!sun || !sun.up) return '';
+  const m = 0.62;
+  const [CX, CY] = pr.P(fl.w / 2, fl.d / 2, 0);
+  const far = pr.P(fl.w / 2 + sun.dir[0] * 100, fl.d / 2 + sun.dir[1] * 100, 0);
+  const dx = far[0] - CX;
+  const dy = far[1] - CY;
+  const kx = Math.abs(dx) < 1e-6 ? Infinity : ((dx > 0 ? vb[0] + vb[2] - m : vb[0] + m) - CX) / dx;
+  const ky = Math.abs(dy) < 1e-6 ? Infinity : ((dy > 0 ? vb[1] + vb[3] - m : vb[1] + m) - CY) / dy;
+  const k = Math.min(kx, ky);
+  const X = CX + dx * k;
+  const Y = CY + dy * k;
+  const rays = [];
+  for (let i = 0; i < 8; i++) {
+    const a = (i * Math.PI) / 4;
+    rays.push(`M${f(X + 0.33 * Math.cos(a))},${f(Y + 0.33 * Math.sin(a))} L${f(X + 0.45 * Math.cos(a))},${f(Y + 0.45 * Math.sin(a))}`);
+  }
+  return `<g class="sun${sun.clear ? '' : ' dim'}"><circle class="sunh" cx="${f(X)}" cy="${f(Y)}" r="0.58"/><circle class="sunc" cx="${f(X)}" cy="${f(Y)}" r="0.24"/><path class="sunr" d="${rays.join(' ')}"/></g>`;
+}
+
+/** Kachel „Sonne“: scheint sie, und bis wann bzw. ab wann. */
+function sunTile(sun, now) {
+  if (!sun) return null;
+  const c = clock(sun.next, now);
+  return { key: 'sun', name: 'Sonne', value: sun.up ? (sun.clear ? 'scheint' : 'bewölkt') : 'untergegangen', sub: c ? `${sun.up ? 'Untergang' : 'Aufgang'} ${c}` : '', on: sun.up && sun.clear };
+}
+
 // ---------- Nadeln: Art und Zustand ----------
 
 const MOTION = ['motion', 'occupancy', 'presence', 'moving'];
@@ -505,6 +654,9 @@ function markerType(m, st) {
   }
   return 'info';
 }
+
+/** Entitäten, deren Zustand der Zeitpunkt des letzten Ereignisses ist (Bild der letzten Bewegung, Ereignis). */
+const stamped = (m) => ['image', 'event'].includes(String(m.entity).split('.')[0]);
 
 /** Rollo-Stellung in Prozent offen (100 = ganz offen) oder null. */
 function coverPosition(st) {
@@ -558,7 +710,13 @@ function markerState(m, states, now, opts = {}) {
   const val = m.value ? valueText(states[m.value]) : '';
   if (!m.entity) {
     r.tone = m.status ? statusTone(states[m.status] && states[m.status].state) : m.tone || 'panel';
-    r.sub = val;
+    if (m.power) {
+      const raw = watts(states[m.power]);
+      const w = raw === null ? null : m.invert_power ? -raw : raw;
+      r.sub = [val, batteryFlow(w)].filter(Boolean).join(' · ');
+      const soc = m.value && states[m.value] ? Number(states[m.value].state) : NaN;
+      if (Number.isFinite(soc)) r.ring = Math.max(0, Math.min(1, soc / 100));
+    } else r.sub = val;
     return r;
   }
   if (!st) {
@@ -566,7 +724,7 @@ function markerState(m, states, now, opts = {}) {
     r.sub = 'fehlt';
     return r;
   }
-  if (st.state === 'unavailable' || (st.state === 'unknown' && type !== 'bell')) {
+  if (st.state === 'unavailable' || (st.state === 'unknown' && type !== 'bell' && !stamped(m))) {
     r.missing = true;
     r.sub = 'nicht erreichbar';
     return r;
@@ -606,6 +764,17 @@ function markerState(m, states, now, opts = {}) {
       break;
     }
     case 'motion': {
+      if (stamped(m)) {
+        const at = new Date(st.state).getTime();
+        const age = nowMs - at;
+        if (Number.isFinite(at) && age < recent && age >= -60000) {
+          r.tone = 'motion';
+          r.active = age < 60000;
+          r.pulse = r.active;
+          r.sub = r.active ? 'Bewegung' : ago(at, now);
+        }
+        break;
+      }
       const since = nowMs - new Date(st.last_changed).getTime();
       if (on) {
         r.tone = 'motion';
@@ -830,7 +999,7 @@ function overview(floors, states, now, opts = {}) {
 }
 
 
-const VERSION = '0.1.3';
+const VERSION = '0.2.0';
 const DESIGN_W = 1280;
 const DESIGN_H = 1024;
 
@@ -850,6 +1019,11 @@ const I = {
   blinds: 'M3 3h18v2H3zm2 3h14v2.5H5zm0 3.5h14V12H5zm0 3.5h14v2.5H5zm0 3.5h14V19H5zM11 19.5h2V22h-2z',
   bulb: 'M12 2a7 7 0 0 0-4 12.7V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.3A7 7 0 0 0 12 2zM9 21a1 1 0 0 0 1 1h4a1 1 0 0 0 1-1v-1H9z',
   door: 'M8 3h8a2 2 0 0 1 2 2v16H6V5a2 2 0 0 1 2-2zm7 9a1 1 0 1 0 0 2 1 1 0 0 0 0-2zM4 21h16v1H4z',
+  sun: 'M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10zM11 1h2v4h-2zm0 18h2v4h-2zM1 11h4v2H1zm18 0h4v2h-4zM4.9 3.5l2.8 2.8-1.4 1.4-2.8-2.8zm12.8 12.8 2.8 2.8-1.4 1.4-2.8-2.8zM19.1 3.5l1.4 1.4-2.8 2.8-1.4-1.4zM6.3 16.3l1.4 1.4-2.8 2.8-1.4-1.4z',
+  solar: 'M4 4h16l3 14H1zm1.6 2-.8 4H11V6zm7.4 0v4h6.2l-.8-4zM4.400 12l-.8 4H11v-4zm8.600 0v4h7.400l-.8-4zM11 19h2v3h-2z',
+  battery: 'M9 2h6v2h2a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h2zm4 6-4 6h2.500v4l3.500-6h-2z',
+  house: 'M12 3 2 12h3v8h5v-6h4v6h5v-8h3z',
+  grid2: 'M8 2h8l1 5h4v2h-3.600l.8 4H21v2h-2.400L20 22h-2l-6-4.500L6 22H4l1.400-7H3v-2h2.800l.8-4H3V7h4zm1.700 2-.6 3h5.800l-.6-3zM8.700 9l-.8 4h8.200l-.8-4zm-1.200 6-.7 3.500 3.500-2.600L9.200 15zm7.300 0-1.100.9 3.500 2.600-.7-3.500z',
   grid: 'M3 3h8v8H3zm10 0h8v8h-8zM3 13h8v8H3zm10 0h8v8h-8z',
   washer: 'M5 2h14a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1zm1 2v2h2V4zm4 0v2h2V4zm2 5a5 5 0 1 0 0 10 5 5 0 0 0 0-10z',
 };
@@ -862,17 +1036,20 @@ const icon = (mdi, fallback) => {
 
 // ---------- Aussehen: dieselben Farben, Schrift und Abstände wie die anderen Wall-Panel-Karten ----------
 
+const DARK = `--bg:#0F1418;--card:#182028;--inner:#1F2933;--line:#26313B;--text:#E8EEF2;--muted:#9AA8B4;--border:#33414D;
+  --good:#5FD4B1;--warn:#F2B544;--bad:#FF6B6B;--motion:#FF9F5A;--ring:#B49CFF;--light:#FFD43B;--off:#6B7682;--panel:#CFD6DD;
+  --fl:#222B34;--wt:#E3E8ED;--wf:#4B5560;--ws:#5D6873;--gl:#56636F;--fut:#55616D;--fuf:#3A4450;--stt:#4A5560;--stf:#2F3842;--hole:#2F3842;--sh:rgba(0,0,0,.35);
+  --lawn:#1C2420;--bed:#1F2823;--pave:#1E262E;--street:#141A20;--obt:#2A333C;--obf:#222A32`;
+
 const STYLE = `
 :host{display:block;position:relative;overflow:hidden;box-sizing:border-box;font-family:Inter,Roboto,system-ui,sans-serif;background:var(--bg);
   --bg:#F2F4F6;--card:#FFFFFF;--inner:#EEF1F4;--line:#D9DFE5;--text:#16202A;--muted:#55626E;--border:#B5C0CA;
   --accent:#F2B544;--good:#1E9E7A;--warn:#C98A00;--bad:#D64545;--motion:#E07B39;--ring:#7C4DDB;
   --light:#E0A800;--off:#9AA3AD;--panel:#4A525C;
   --fl:#F4F6F8;--wt:#2A3038;--wf:#8A939D;--ws:#A9B1BA;--gl:#9AA4AE;--fut:#D6DBE0;--fuf:#B8BFC6;--stt:#E9ECEF;--stf:#D5D9DE;--hole:#D5D9DE;--sh:rgba(20,30,40,.10);
-  --lawn:#EAEEE8;--bed:#E1E7DE;--pave:#ECEEF0;--street:#E2E5E8;--obt:#E6E9EC;--obf:#CBD1D7}
-:host([data-theme="dark"]){--bg:#0F1418;--card:#182028;--inner:#1F2933;--line:#26313B;--text:#E8EEF2;--muted:#9AA8B4;--border:#33414D;
-  --good:#5FD4B1;--warn:#F2B544;--bad:#FF6B6B;--motion:#FF9F5A;--ring:#B49CFF;--light:#FFD43B;--off:#6B7682;--panel:#CFD6DD;
-  --fl:#222B34;--wt:#E3E8ED;--wf:#4B5560;--ws:#5D6873;--gl:#56636F;--fut:#55616D;--fuf:#3A4450;--stt:#4A5560;--stf:#2F3842;--hole:#2F3842;--sh:rgba(0,0,0,.35);
-  --lawn:#1C2420;--bed:#1F2823;--pave:#1E262E;--street:#141A20;--obt:#2A333C;--obf:#222A32}
+  --lawn:#EAEEE8;--bed:#E1E7DE;--pave:#ECEEF0;--street:#E2E5E8;--obt:#E6E9EC;--obf:#CBD1D7;--sun:#F2B544}
+:host([data-theme="dark"]),.fcard.night{${DARK}}
+.fcard.night{color:var(--text);--lawn:#121A16;--bed:#151D18;--pave:#161D23;--street:#0F1419;--obt:#202830;--obf:#1A2128}
 *{box-sizing:border-box}
 .stage{position:absolute;left:0;top:0;width:${DESIGN_W}px;height:${DESIGN_H}px;transform-origin:0 0;padding:16px;display:grid;gap:12px;
   grid-template-rows:112px minmax(0,1fr);background:var(--bg);color:var(--text);font-size:13px;line-height:1.3}
@@ -912,6 +1089,20 @@ button{font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:tra
 .today h2{font-size:11px}
 .pills{display:flex;gap:6px;flex-wrap:wrap}
 
+/* Energie und Sonne */
+.stage.has-strip{grid-template-rows:112px 58px minmax(0,1fr)}
+.strip{grid-column:1 / -1;flex-direction:row;align-items:stretch;gap:0;padding:0 8px}
+.et{flex:1;min-width:0;display:flex;align-items:center;gap:11px;padding:0 14px;border-left:1px solid var(--line)}
+.et:first-child{border-left:0}
+.et.link{cursor:pointer}
+.et .ic{width:26px;height:26px;color:var(--off)}
+.et.on .ic{color:var(--text)}
+.et.on[data-k="sun"] .ic,.et.on[data-k="solar"] .ic{color:var(--sun)}
+.et div{min-width:0;display:flex;flex-direction:column;line-height:1.25}
+.et b{font-size:15.5px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+.et b i{font-style:normal;font-weight:600;color:var(--muted);margin-right:6px}
+.et div span{font-size:12.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+
 /* Grundriss */
 .floors{display:grid;gap:12px;min-height:0;grid-column:1 / -1}
 .fcard{padding:14px 10px 10px}
@@ -935,6 +1126,11 @@ button.tab.on{background:var(--text);color:var(--card);border-color:var(--text)}
 .cone{fill:var(--motion);fill-opacity:.16;stroke:var(--motion);stroke-opacity:.5;stroke-width:.02}
 .cone.idle{fill:var(--off);fill-opacity:.07;stroke:var(--off);stroke-opacity:.25;stroke-dasharray:.08 .06}
 .gl0{stop-color:var(--light);stop-opacity:.34}.gl1{stop-color:var(--light);stop-opacity:.04}
+.night .gl0{stop-opacity:.72}.night .gl1{stop-opacity:.2}
+.sunw{fill:var(--sun);opacity:.95}
+.sunw0{fill:none;stroke:var(--sun);stroke-width:.3;stroke-linejoin:round;opacity:.28}
+.sunh{fill:var(--sun);opacity:.2}.sunc{fill:var(--sun)}.sunr{fill:none;stroke:var(--sun);stroke-width:.06;stroke-linecap:round}
+.sun.dim{opacity:.45}.sun.dim .sunh{display:none}
 
 /* Nadeln */
 .pin{--c:var(--off);cursor:pointer}
@@ -1073,10 +1269,11 @@ class HaEgCard extends HTMLElement {
     const side = floors.length <= 2 && c.layout !== 'tabs';
     this._floor = 0;
     this._vb = viewBox(floors, c.view);
+    this._hasStrip = Boolean(c.energy || c.sun);
     this._pr = floors.map((fl) => projection(fl.w, fl.d, c.view));
     const layers = floors.map((fl) => floorLayers(fl, c.view));
     const plan = (i) => `<svg class="plan" data-floor="${i}" viewBox="${this._vb.join(' ')}" preserveAspectRatio="xMidYMid meet">
-        <g>${layers[i].under}</g><g data-fx="${i}"></g><g>${layers[i].scene}</g><g>${layers[i].labels}</g><g data-pins="${i}"></g></svg>`;
+        <g>${layers[i].under}</g><g data-fx="${i}"></g><g>${layers[i].scene}</g><g data-sun="${i}"></g><g>${layers[i].labels}</g><g data-pins="${i}"></g></svg>`;
     const tabs = floors.map((fl, i) => `<button class="tab${i ? '' : ' on'}" data-tab="${i}">${esc(fl.name)}</button>`).join('');
     const cards = side
       ? floors.map((fl, i) => `<div class="card fcard"><div class="hd"><h2>${esc(fl.title)}</h2><span class="r" data-fsum="${i}"></span></div>${plan(i)}</div>`).join('')
@@ -1084,17 +1281,18 @@ class HaEgCard extends HTMLElement {
     const ctl = c.control === false ? '' : `<button class="btn ctlbtn" id="ctlbtn">${svg(I.grid)}Alles steuern</button>`;
     const acts = ctl + (c.actions || []).map((a, i) => `<button class="btn" data-act="${i}">${icon(a.icon, I.blinds)}${esc(a.name || '')}</button>`).join('');
 
-    this.shadowRoot.innerHTML = `<style>${STYLE}</style><div class="stage">
+    this.shadowRoot.innerHTML = `<style>${STYLE}</style><div class="stage${this._hasStrip ? ' has-strip' : ''}">
       <div class="card head" id="head"><div class="badge" id="badge"></div><div class="htxt"><div class="ttl" id="ttl"></div><div class="sub" id="sub"></div></div>
         ${acts ? `<div class="acts">${acts}</div>` : ''}
         <div class="today"><h2>${esc(c.title)} · jetzt</h2><div class="pills" id="pills"></div></div>
       </div>
+      ${this._hasStrip ? '<div class="card strip" id="strip"></div>' : ''}
       <div class="floors" style="grid-template-columns:${side ? `repeat(${floors.length},minmax(0,1fr))` : '1fr'}">${cards}</div>
       <div class="over" id="over" hidden></div>
     </div>`;
 
     const $ = (s) => this.shadowRoot.querySelector(s);
-    this._el = { stage: $('.stage'), head: $('#head'), badge: $('#badge'), ttl: $('#ttl'), sub: $('#sub'), pills: $('#pills'), over: $('#over') };
+    this._el = { stage: $('.stage'), head: $('#head'), badge: $('#badge'), ttl: $('#ttl'), sub: $('#sub'), pills: $('#pills'), strip: $('#strip'), over: $('#over') };
     this._plans = [...this.shadowRoot.querySelectorAll('svg.plan')];
     this._side = side;
     if (!side) this._showFloor(0);
@@ -1102,8 +1300,11 @@ class HaEgCard extends HTMLElement {
     // Welche Entitäten verändern das Bild?
     const ids = new Set();
     for (const fl of floors) {
-      for (const m of fl.markers) for (const k of ['entity', 'value', 'status', 'operation', 'progress', 'finish', 'schedule']) if (m[k]) ids.add(m[k]);
+      for (const m of fl.markers) for (const k of ['entity', 'value', 'status', 'operation', 'progress', 'finish', 'schedule', 'power']) if (m[k]) ids.add(m[k]);
     }
+    if (c.energy) for (const k of ['solar', 'soc', 'battery', 'house', 'grid_import', 'grid_export']) if (c.energy[k]) ids.add(c.energy[k]);
+    if (c.sun) ids.add(c.sun.entity || 'sun.sun');
+    if (c.sun && c.sun.weather) ids.add(c.sun.weather);
     this._watch = [...ids];
 
     this._wirePins();
@@ -1114,6 +1315,10 @@ class HaEgCard extends HTMLElement {
     });
     const cb = this.shadowRoot.querySelector('#ctlbtn');
     if (cb) cb.addEventListener('click', () => this._openControl());
+    if (this._el.strip) this._el.strip.addEventListener('click', (e) => {
+      const t = e.target.closest && e.target.closest('.et.link');
+      if (t) this._navigate(c.energy.navigation_path);
+    });
 
     this._timers = [setInterval(() => this._queue(), 30000)];
     if (typeof ResizeObserver !== 'undefined') {
@@ -1213,11 +1418,15 @@ class HaEgCard extends HTMLElement {
     }
     if (act === 'menu' && type === 'cover') return this._openMenu(m);
     if (act === 'navigate' && m.navigation_path) {
-      history.pushState(null, '', m.navigation_path);
-      window.dispatchEvent(new CustomEvent('location-changed', { detail: { replace: false } }));
-      return null;
+      return this._navigate(m.navigation_path);
     }
     if (act === 'more-info' && m.entity) this._moreInfo(m.entity);
+    return null;
+  }
+
+  _navigate(path) {
+    history.pushState(null, '', path);
+    window.dispatchEvent(new CustomEvent('location-changed', { detail: { replace: false } }));
     return null;
   }
 
@@ -1465,6 +1674,17 @@ class HaEgCard extends HTMLElement {
     if (ov.missing) pills.push(`<span class="pill bad">${ov.missing} ohne Verbindung</span>`);
     e.pills.innerHTML = pills.join('');
 
+    const sun = sunState(c.sun, h.states);
+    // Nachtansicht: folgt der Sonne, mit night: false aus, mit night: true immer an
+    const night = c.night === true || (c.night !== false && Boolean(sun && sun.night));
+    this.shadowRoot.querySelectorAll('.fcard').forEach((k) => k.classList.toggle('night', night));
+    if (e.strip) {
+      const link = c.energy && c.energy.navigation_path;
+      const tiles = [...energyTiles(c.energy, h.states), sunTile(sun, now)].filter(Boolean);
+      const ic = { solar: I.solar, battery: I.battery, house: I.house, grid: I.grid2, sun: I.sun };
+      e.strip.innerHTML = tiles.map((t) => `<div class="et${t.on ? ' on' : ''}${link && t.key !== 'sun' ? ' link' : ''}" data-k="${t.key}">${svg(ic[t.key])}<div><b><i>${esc(t.name)}</i>${esc(t.value)}</b><span>${esc(t.sub)}</span></div></div>`).join('');
+    }
+
     c.floors.forEach((fl, fi) => {
       const pr = this._pr[fi];
       const fx = [];
@@ -1481,6 +1701,7 @@ class HaEgCard extends HTMLElement {
       });
       const plan = this._plans[fi];
       plan.querySelector(`[data-fx="${fi}"]`).innerHTML = fx.join('');
+      plan.querySelector(`[data-sun="${fi}"]`).innerHTML = sun ? sunWindowsSvg(fl, sun, pr, c.view) + sunSvg(fl, sun, pr, this._vb) : '';
       plan.querySelector(`[data-pins="${fi}"]`).innerHTML = pins.join('');
       const sum = this.shadowRoot.querySelector(`[data-fsum="${fi}"]`);
       if (sum) sum.innerHTML = lights ? `<span class="pill light">${svg(I.bulb)}${lights} an</span>` : fi === 0 ? 'Antippen schaltet · halten zeigt Details' : '';
