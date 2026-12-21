@@ -122,7 +122,7 @@ Alles in Metern, vom Hausplan abgelesen. **x** läuft von links nach rechts, **y
 | `tap` | `toggle`, `menu`, `navigate`, `more-info` oder `none` |
 | `navigation_path` | Ziel beim Antippen |
 | `summary` | `false` nimmt die Nadel aus der Übersicht im Kopf |
-| `label` | `false` blendet die Beschriftung aus |
+| `label` | eigene, kürzere Beschriftung im Plan (die Liste „Alles steuern“ nutzt `name`), `false` blendet sie aus |
 
 ## Entwicklung
 

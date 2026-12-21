@@ -158,7 +158,7 @@ button.tab.on{background:var(--text);color:var(--card);border-color:var(--text)}
 .btn.sm .ic{width:20px;height:20px}
 .crow{gap:8px}
 .crow .btn.sm{width:34px;padding:0}
-.cols{flex:1;min-height:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.cols{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr) minmax(0,1fr) minmax(0,1fr);gap:12px}
 .col{background:var(--inner);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:10px;min-height:0}
 .col h2 .cnt{margin-left:auto;font-variant-numeric:tabular-nums}
 .rows{display:flex;flex-direction:column;gap:8px;overflow:auto;min-height:0}

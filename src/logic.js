@@ -683,7 +683,7 @@ export function pinSvg(m, s, pr, view, idx) {
     dx = r + 0.25;
   }
   const tx = left ? X - dx : X + dx;
-  const name = m.label === false ? '' : m.name || '';
+  const name = m.label === false ? '' : typeof m.label === 'string' ? m.label : m.name || '';
   const anchor = left ? 'end' : 'start';
   if (name) o.push(`<text class="pnm" x="${f(tx)}" y="${f(Y + (s.sub ? -0.025 : 0.1) * sc)}" text-anchor="${anchor}" font-size="${f(0.3 * sc)}">${esc(name)}</text>`);
   if (s.sub) o.push(`<text class="psb" x="${f(tx)}" y="${f(Y + 0.26 * sc)}" text-anchor="${anchor}" font-size="${f(0.25 * sc)}">${esc(s.sub)}</text>`);
