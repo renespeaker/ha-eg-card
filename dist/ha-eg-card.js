@@ -1285,7 +1285,11 @@ class HaEgCard extends HTMLElement {
     const multi = c.floors.length > 1;
     const row = (it) => {
       const { m, s } = it;
-      const name = esc(m.short && s.type !== 'light' ? m.name : m.name || m.entity);
+      // In der Spalte steht die Art schon in der Überschrift: „Rollo links“ → „links“, „Licht Clara“ → „Clara“.
+      const raw = String(m.name || m.entity);
+      const cut = { cover: /^(rollo|rollladen|rolladen|jalousie)\s+/i, light: /^(licht|lampe)\s+/i }[s.type];
+      const short = cut ? raw.replace(cut, '') : raw;
+      const name = esc(short ? short.charAt(0).toUpperCase() + short.slice(1) : raw);
       const where = multi ? `<i>${esc(it.floor)}</i>` : '';
       const state = s.sub || (['light', 'switch', 'appliance'].includes(s.type) ? 'aus' : s.type === 'cover' ? 'offen' : s.type === 'opening' ? 'zu' : s.type === 'motion' ? 'ruhig' : '');
       let ctl = '';
