@@ -28,7 +28,7 @@ Die Bilder zeigen ein ausgedachtes Musterhaus mit Beispielzuständen.
 ## Bedienung
 
 - **Antippen** einer Lichtnadel schaltet das Licht um.
-- **Antippen** eines Rollos öffnet das Rollo-Menü: Auf, Stopp, Zu, Schieber für die Stellung, 25/50/75 % offen, der Zeitplan und Knöpfe für Rollo-Gruppen („Alle Rollos EG“). Das Menü schließt sich nach 20 Sekunden ohne Eingabe von selbst.
+- **Antippen** eines Rollos öffnet das Rollo-Menü: Auf, Stopp, Zu, Schieber für die Stellung in 1-%-Schritten, Knöpfe −1 und +1 zum Feinstellen, 25/50/75 % offen, der Zeitplan und Knöpfe für Rollo-Gruppen („Alle Rollos EG“). Das Menü schließt sich nach 20 Sekunden ohne Eingabe von selbst.
 - **Antippen** einer Nadel mit `navigation_path` wechselt in diese Ansicht (z. B. zur Systeminfo-Karte).
 - **Halten** (½ Sekunde) öffnet bei jeder Nadel das Detailfenster von Home Assistant.
 - Schalter und Hausgeräte schalten beim Antippen bewusst **nicht** um, sondern öffnen das Detailfenster. Mit `tap: toggle` lässt sich das ändern.
