@@ -1,0 +1,534 @@
+import {
+  esc,
+  normalizeConfig,
+  projection,
+  viewBox,
+  floorLayers,
+  markerState,
+  markerType,
+  tapAction,
+  pinSvg,
+  coneSvg,
+  glowSvg,
+  overview,
+  coverPosition,
+  valueText,
+  iconPath,
+} from './logic.js';
+
+const VERSION = '0.1.0';
+const DESIGN_W = 1280;
+const DESIGN_H = 1024;
+
+// ---------- Symbole (Material Design Icons, Pfade vereinfacht) ----------
+
+const svg = (d, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="${d}"/></svg>`;
+const I = {
+  home: 'M12 3 2 12h3v8h5v-6h4v6h5v-8h3z',
+  shield: 'M12 1 3 5v6c0 5.5 3.8 10.7 9 12 5.2-1.3 9-6.5 9-12V5zm-2 16-4-4 1.4-1.4L10 14.2l6.6-6.6L18 9z',
+  alert: 'M12 2 1 21h22zm1 15h-2v-2h2zm0-4h-2V9h2z',
+  walk: 'M13.5 5.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM9.8 8.9 7 23h2.1l1.8-8 2.1 2v6h2v-7.5l-2.1-2 .6-3A7.3 7.3 0 0 0 19 13v-2a5 5 0 0 1-4.3-2.4l-1-1.6a2 2 0 0 0-2.5-.8L6 8.3V13h2V9.6z',
+  close: 'M19 6.4 17.6 5 12 10.6 6.4 5 5 6.4 10.6 12 5 17.6 6.4 19 12 13.4 17.6 19 19 17.6 13.4 12z',
+  up: 'M7 14l5-5 5 5z',
+  down: 'M7 10l5 5 5-5z',
+  stop: 'M7 7h10v10H7z',
+  clock: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16zm-1 3v6l5 3 1-1.7-4-2.3V7z',
+  blinds: 'M3 3h18v2H3zm2 3h14v2.5H5zm0 3.5h14V12H5zm0 3.5h14v2.5H5zm0 3.5h14V19H5zM11 19.5h2V22h-2z',
+  bulb: 'M12 2a7 7 0 0 0-4 12.7V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.3A7 7 0 0 0 12 2zM9 21a1 1 0 0 0 1 1h4a1 1 0 0 0 1-1v-1H9z',
+  door: 'M8 3h8a2 2 0 0 1 2 2v16H6V5a2 2 0 0 1 2-2zm7 9a1 1 0 1 0 0 2 1 1 0 0 0 0-2zM4 21h16v1H4z',
+  washer: 'M5 2h14a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1zm1 2v2h2V4zm4 0v2h2V4zm2 5a5 5 0 1 0 0 10 5 5 0 0 0 0-10z',
+};
+const icon = (mdi, fallback) => {
+  const own = iconPath(mdi);
+  if (own) return svg(own);
+  return mdi && String(mdi).startsWith('mdi:') ? `<ha-icon class="ic" icon="${esc(mdi)}"></ha-icon>` : svg(fallback);
+};
+
+// ---------- Aussehen: dieselben Farben, Schrift und Abstände wie die anderen Wall-Panel-Karten ----------
+
+const STYLE = `
+:host{display:block;position:relative;overflow:hidden;box-sizing:border-box;font-family:Inter,Roboto,system-ui,sans-serif;background:var(--bg);
+  --bg:#F2F4F6;--card:#FFFFFF;--inner:#EEF1F4;--line:#D9DFE5;--text:#16202A;--muted:#55626E;--border:#B5C0CA;
+  --accent:#F2B544;--good:#1E9E7A;--warn:#C98A00;--bad:#D64545;--motion:#E07B39;--ring:#7C4DDB;
+  --light:#E0A800;--off:#9AA3AD;--panel:#4A525C;
+  --fl:#F4F6F8;--wt:#2A3038;--wf:#8A939D;--ws:#A9B1BA;--gl:#9AA4AE;--fut:#D6DBE0;--fuf:#B8BFC6;--stt:#E9ECEF;--stf:#D5D9DE;--hole:#D5D9DE;--sh:rgba(20,30,40,.10)}
+:host([data-theme="dark"]){--bg:#0F1418;--card:#182028;--inner:#1F2933;--line:#26313B;--text:#E8EEF2;--muted:#9AA8B4;--border:#33414D;
+  --good:#5FD4B1;--warn:#F2B544;--bad:#FF6B6B;--motion:#FF9F5A;--ring:#B49CFF;--light:#FFD43B;--off:#6B7682;--panel:#CFD6DD;
+  --fl:#222B34;--wt:#E3E8ED;--wf:#4B5560;--ws:#5D6873;--gl:#56636F;--fut:#55616D;--fuf:#3A4450;--stt:#4A5560;--stf:#2F3842;--hole:#2F3842;--sh:rgba(0,0,0,.35)}
+*{box-sizing:border-box}
+.stage{position:absolute;left:0;top:0;width:${DESIGN_W}px;height:${DESIGN_H}px;transform-origin:0 0;padding:16px;display:grid;gap:12px;
+  grid-template-rows:112px minmax(0,1fr);background:var(--bg);color:var(--text);font-size:13px;line-height:1.3}
+.card{background:var(--card);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:10px;min-width:0;min-height:0;overflow:hidden;position:relative}
+h2{margin:0;font-size:11.5px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:8px}
+.hd{display:flex;align-items:center;gap:10px;min-height:22px}
+.hd .r{margin-left:auto;white-space:nowrap;font-size:12.5px;color:var(--muted);display:flex;align-items:center;gap:6px}
+.ic{width:20px;height:20px;fill:currentColor;flex:none;--mdc-icon-size:20px}
+h2 .ic{width:16px;height:16px;--mdc-icon-size:16px}
+.num{font-variant-numeric:tabular-nums}
+.pill{font-size:12px;font-weight:600;padding:3px 9px;border-radius:20px;background:var(--inner);color:var(--muted);display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.pill .ic{width:14px;height:14px;--mdc-icon-size:14px}
+.pill.light{background:color-mix(in srgb,var(--light) 20%,transparent);color:var(--text)}
+.pill.light .ic{color:var(--light)}
+.pill.motion{background:color-mix(in srgb,var(--motion) 18%,transparent);color:var(--motion)}
+.pill.good{background:color-mix(in srgb,var(--good) 16%,transparent);color:var(--good)}
+.pill.bad{background:color-mix(in srgb,var(--bad) 16%,transparent);color:var(--bad)}
+.pill.ring{background:color-mix(in srgb,var(--ring) 16%,transparent);color:var(--ring)}
+button{font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.btn{height:44px;border:1.5px solid var(--border);border-radius:10px;display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:0 16px;font-size:14px;font-weight:600;color:var(--text);background:var(--card);white-space:nowrap}
+.btn.on{background:var(--text);color:var(--card);border-color:var(--text)}
+.btn.done{border-color:var(--good);background:var(--good);color:#fff}
+.btn.fail{border-color:var(--bad);background:var(--bad);color:#fff}
+
+/* Kopf: gleich aufgebaut wie bei den anderen Karten */
+.head{grid-column:1 / -1;flex-direction:row;align-items:center;gap:22px;padding:18px 24px}
+.badge{width:64px;height:64px;border-radius:16px;display:grid;place-items:center;flex:none;background:color-mix(in srgb,var(--good) 15%,transparent);color:var(--good)}
+.badge .ic{width:38px;height:38px}
+.head[data-level="motion"] .badge{background:color-mix(in srgb,var(--motion) 18%,transparent);color:var(--motion)}
+.head[data-level="bad"] .badge{background:color-mix(in srgb,var(--bad) 16%,transparent);color:var(--bad)}
+.ttl{font-size:30px;font-weight:800;letter-spacing:-.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.head[data-level="bad"] .ttl{color:var(--bad)}
+.sub{font-size:14px;color:var(--muted);margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.htxt{min-width:0;flex:1}
+.acts{display:flex;gap:8px;flex:none}
+.today{width:470px;flex:none;background:var(--inner);border-radius:10px;padding:10px 14px;align-self:stretch;display:flex;flex-direction:column;justify-content:center;gap:8px}
+.today h2{font-size:11px}
+.pills{display:flex;gap:6px;flex-wrap:wrap}
+
+/* Grundriss */
+.floors{display:grid;gap:12px;min-height:0;grid-column:1 / -1}
+.fcard{padding:14px 10px 10px}
+.fcard .hd{padding:0 4px}
+.tabs{display:flex;gap:5px}
+button.tab{height:28px;padding:0 11px;border-radius:999px;border:1.5px solid var(--border);background:transparent;font-size:12px;font-weight:600;color:var(--text);white-space:nowrap}
+button.tab.on{background:var(--text);color:var(--card);border-color:var(--text)}
+.plan{flex:1;min-height:0;width:100%;display:block;user-select:none;-webkit-user-select:none;touch-action:manipulation}
+.plan text{paint-order:stroke;stroke:var(--card);stroke-width:.07px;stroke-linejoin:round;font-family:Inter,Roboto,system-ui,sans-serif}
+.sh{fill:var(--sh)}.fl{fill:var(--fl)}.hole{fill:var(--hole)}.stl{fill:none;stroke:var(--wf);stroke-width:.015}
+.wt{fill:var(--wt)}.wf{fill:var(--wf)}.ws{fill:var(--ws)}
+.gt,.gf,.gs{fill:var(--gl);opacity:.55}
+.fut{fill:var(--fut);stroke:var(--wf);stroke-width:.01}.fuf,.fus{fill:var(--fuf);stroke:var(--wf);stroke-width:.008}
+.stt{fill:var(--stt);stroke:var(--wf);stroke-width:.01}.stf,.sts{fill:var(--stf);stroke:var(--wf);stroke-width:.008}
+.mk{fill:none;stroke:var(--wf);stroke-width:.02}.mkf{fill:var(--stf);stroke:var(--wf);stroke-width:.015}
+.rm{fill:var(--text);font-weight:650;text-anchor:middle}
+.rms{fill:var(--muted);font-weight:500;text-anchor:middle;letter-spacing:.02em}
+.cone{fill:var(--motion);fill-opacity:.16;stroke:var(--motion);stroke-opacity:.5;stroke-width:.02}
+.cone.idle{fill:var(--off);fill-opacity:.07;stroke:var(--off);stroke-opacity:.25;stroke-dasharray:.08 .06}
+.gl0{stop-color:var(--light);stop-opacity:.34}.gl1{stop-color:var(--light);stop-opacity:.04}
+
+/* Nadeln */
+.pin{--c:var(--off);cursor:pointer}
+.pin.t-light{--c:var(--light)}.pin.t-motion{--c:var(--motion)}.pin.t-good{--c:var(--good)}.pin.t-bad{--c:var(--bad)}
+.pin.t-warn{--c:var(--warn)}.pin.t-run{--c:var(--text)}.pin.t-ring{--c:var(--ring)}.pin.t-panel{--c:var(--panel)}
+.psh{fill:var(--sh)}
+.pst{stroke:var(--c);stroke-width:.022}
+.phd{fill:var(--card);stroke:var(--c);stroke-width:.04}
+.pic{fill:var(--c)}
+.pin.on .phd{fill:var(--c)}
+.pin.on .pic{fill:var(--card)}
+.phalo{fill:var(--c);opacity:.22}
+.ppu{fill:none;stroke:var(--c);stroke-width:.035;transform-box:fill-box;transform-origin:center;animation:pu 1.6s ease-out infinite}
+@keyframes pu{0%{transform:scale(1);opacity:.7}100%{transform:scale(2.3);opacity:0}}
+.prt{fill:none;stroke:var(--c);stroke-width:.045;opacity:.25}
+.prg{fill:none;stroke:var(--c);stroke-width:.055;stroke-linecap:round}
+.pbo{fill:none;stroke:var(--c);stroke-width:.016}
+.pbf{fill:var(--c)}
+.pnm{fill:var(--text);font-weight:650}
+.psb{fill:var(--c);font-weight:650}
+.pin.t-run .psb,.pin.t-off .psb{fill:var(--muted)}
+.pin.miss .phd{stroke-dasharray:.06 .05}
+.phit{fill:transparent}
+.pin.press .phd{stroke-width:.08}
+
+/* Rollo-Menü */
+.over{position:absolute;inset:0;background:rgba(10,14,18,.45);display:grid;place-items:center;z-index:5}
+.over[hidden]{display:none}
+.menu{width:560px;background:var(--card);border-radius:16px;padding:22px 24px;display:flex;flex-direction:column;gap:16px;box-shadow:0 20px 60px rgba(0,0,0,.35)}
+.mhd{display:flex;align-items:center;gap:14px}
+.mhd .mi{width:48px;height:48px;border-radius:12px;background:var(--inner);display:grid;place-items:center;flex:none}
+.mhd .mi .ic{width:28px;height:28px}
+.mhd b{font-size:22px;font-weight:800;display:block}
+.mhd span{font-size:14px;color:var(--muted)}
+.mhd .x{margin-left:auto;width:44px;height:44px;border-radius:10px;border:1.5px solid var(--border);background:var(--card);display:grid;place-items:center}
+.mrow{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.mrow .btn{height:56px;font-size:16px}
+.mrow .btn .ic{width:26px;height:26px}
+.slide{display:flex;flex-direction:column;gap:8px}
+.slide .l{display:flex;justify-content:space-between;font-size:13px;color:var(--muted)}
+.slide .l b{color:var(--text);font-size:15px}
+.slide input{width:100%;height:36px;accent-color:var(--text)}
+.quick{display:flex;gap:8px}
+.quick .btn{flex:1;height:40px;font-size:13px}
+.sched{display:flex;align-items:center;gap:8px;font-size:13.5px;color:var(--muted);background:var(--inner);border-radius:10px;padding:10px 12px}
+.sched b{color:var(--text)}
+.grp{display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--line);padding-top:14px}
+.grp h2{margin-bottom:2px}
+.grow{display:flex;align-items:center;gap:8px}
+.grow span{flex:1;font-size:14px;font-weight:600}
+.grow .btn{height:40px;padding:0 14px;font-size:13px}
+`;
+
+class HaEgCard extends HTMLElement {
+  setConfig(config) {
+    this._config = normalizeConfig(config);
+    this._teardown();
+    this._started = false;
+    if (this._hass && this.isConnected) this._start();
+  }
+
+  set hass(hass) {
+    const old = this._hass;
+    this._hass = hass;
+    if (!this._config) return;
+    if (this.isConnected && !this._started) this._start();
+    if (!old || !this._watch || this._watch.some((id) => old.states[id] !== hass.states[id]) || (old.themes && hass.themes && old.themes.darkMode !== hass.themes.darkMode)) this._queue();
+  }
+
+  getCardSize() {
+    return 12;
+  }
+
+  connectedCallback() {
+    if (this._hass && this._config && !this._started) this._start();
+  }
+
+  disconnectedCallback() {
+    this._teardown();
+    this._started = false;
+  }
+
+  _start() {
+    this._started = true;
+    const c = this._config;
+    if (!this.shadowRoot) this.attachShadow({ mode: 'open' });
+    this.style.height = String(c.height || 'calc(100vh - var(--header-height, 56px))');
+    const floors = c.floors;
+    const side = floors.length <= 2 && c.layout !== 'tabs';
+    this._floor = 0;
+    this._vb = viewBox(floors, c.view);
+    this._pr = floors.map((fl) => projection(fl.w, fl.d, c.view));
+    const layers = floors.map((fl) => floorLayers(fl, c.view));
+    const plan = (i) => `<svg class="plan" data-floor="${i}" viewBox="${this._vb.join(' ')}" preserveAspectRatio="xMidYMid meet">
+        <g>${layers[i].under}</g><g data-fx="${i}"></g><g>${layers[i].scene}</g><g>${layers[i].labels}</g><g data-pins="${i}"></g></svg>`;
+    const tabs = floors.map((fl, i) => `<button class="tab${i ? '' : ' on'}" data-tab="${i}">${esc(fl.name)}</button>`).join('');
+    const cards = side
+      ? floors.map((fl, i) => `<div class="card fcard"><div class="hd"><h2>${esc(fl.title)}</h2><span class="r" data-fsum="${i}"></span></div>${plan(i)}</div>`).join('')
+      : `<div class="card fcard"><div class="hd"><div class="tabs">${tabs}</div><span class="r" data-fsum="all"></span></div>${floors.map((_, i) => plan(i)).join('')}</div>`;
+    const acts = (c.actions || []).map((a, i) => `<button class="btn" data-act="${i}">${icon(a.icon, I.blinds)}${esc(a.name || '')}</button>`).join('');
+
+    this.shadowRoot.innerHTML = `<style>${STYLE}</style><div class="stage">
+      <div class="card head" id="head"><div class="badge" id="badge"></div><div class="htxt"><div class="ttl" id="ttl"></div><div class="sub" id="sub"></div></div>
+        ${acts ? `<div class="acts">${acts}</div>` : ''}
+        <div class="today"><h2>${esc(c.title)} · jetzt</h2><div class="pills" id="pills"></div></div>
+      </div>
+      <div class="floors" style="grid-template-columns:${side ? `repeat(${floors.length},minmax(0,1fr))` : '1fr'}">${cards}</div>
+      <div class="over" id="over" hidden></div>
+    </div>`;
+
+    const $ = (s) => this.shadowRoot.querySelector(s);
+    this._el = { stage: $('.stage'), head: $('#head'), badge: $('#badge'), ttl: $('#ttl'), sub: $('#sub'), pills: $('#pills'), over: $('#over') };
+    this._plans = [...this.shadowRoot.querySelectorAll('svg.plan')];
+    this._side = side;
+    if (!side) this._showFloor(0);
+
+    // Welche Entitäten verändern das Bild?
+    const ids = new Set();
+    for (const fl of floors) {
+      for (const m of fl.markers) for (const k of ['entity', 'value', 'status', 'operation', 'progress', 'finish', 'schedule']) if (m[k]) ids.add(m[k]);
+    }
+    this._watch = [...ids];
+
+    this._wirePins();
+    this.shadowRoot.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => this._showFloor(Number(b.dataset.tab))));
+    this.shadowRoot.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click', () => this._action(b, c.actions[Number(b.dataset.act)])));
+    this._el.over.addEventListener('click', (e) => {
+      if (e.target === this._el.over) this._closeMenu();
+    });
+
+    this._timers = [setInterval(() => this._queue(), 30000)];
+    if (typeof ResizeObserver !== 'undefined') {
+      this._ro = new ResizeObserver(() => this._fit());
+      this._ro.observe(this);
+    }
+    this._fit();
+    this._queue();
+  }
+
+  /** Die Entwurfsfläche 1280 × 1024 als Ganzes auf die verfügbare Größe skalieren und mittig setzen. */
+  _fit() {
+    const stage = this._el && this._el.stage;
+    if (!stage) return;
+    const w = this.clientWidth;
+    const h = this.clientHeight;
+    if (!w || !h) return;
+    const k = Math.min(w / DESIGN_W, h / DESIGN_H);
+    stage.style.transform = `translate(${Math.max(0, (w - DESIGN_W * k) / 2)}px, ${Math.max(0, (h - DESIGN_H * k) / 2)}px) scale(${k})`;
+  }
+
+  _teardown() {
+    if (this._ro) this._ro.disconnect();
+    this._ro = null;
+    (this._timers || []).forEach(clearInterval);
+    this._timers = [];
+    clearTimeout(this._menuT);
+    clearTimeout(this._holdT);
+    cancelAnimationFrame(this._raf);
+    this._el = null;
+  }
+
+  _queue() {
+    if (this._raf) return;
+    const run = () => {
+      this._raf = 0;
+      this._render();
+    };
+    this._raf = typeof requestAnimationFrame !== 'undefined' ? requestAnimationFrame(run) : setTimeout(run, 0);
+  }
+
+  _showFloor(i) {
+    this._floor = i;
+    this._plans.forEach((p) => {
+      p.style.display = Number(p.dataset.floor) === i ? '' : 'none';
+    });
+    this.shadowRoot.querySelectorAll('[data-tab]').forEach((b) => b.classList.toggle('on', Number(b.dataset.tab) === i));
+  }
+
+  // ---------- Antippen und Halten ----------
+
+  _marker(key) {
+    const [fi, mi] = String(key).split('-').map(Number);
+    const fl = this._config.floors[fi];
+    return fl && fl.markers[mi];
+  }
+
+  _wirePins() {
+    const hold = Number(this._config.hold_ms) || 500;
+    for (const p of this._plans) {
+      p.addEventListener('pointerdown', (e) => {
+        const g = e.target.closest && e.target.closest('.pin');
+        if (!g) return;
+        this._press = { g, key: g.dataset.pin, held: false };
+        g.classList.add('press');
+        clearTimeout(this._holdT);
+        this._holdT = setTimeout(() => {
+          if (!this._press) return;
+          this._press.held = true;
+          g.classList.remove('press');
+          const m = this._marker(this._press.key);
+          if (m && m.entity) this._moreInfo(m.entity);
+        }, hold);
+      });
+      const end = (fire) => () => {
+        clearTimeout(this._holdT);
+        const pr = this._press;
+        this._press = null;
+        if (!pr) return;
+        pr.g.classList.remove('press');
+        if (fire && !pr.held) this._tap(this._marker(pr.key));
+      };
+      p.addEventListener('pointerup', end(true));
+      p.addEventListener('pointercancel', end(false));
+      p.addEventListener('pointerleave', end(false));
+    }
+  }
+
+  _tap(m) {
+    if (!m) return;
+    const st = m.entity ? this._hass.states[m.entity] : null;
+    const type = markerType(m, st);
+    const act = tapAction(m, type);
+    if (act === 'toggle' && m.entity) {
+      const domain = m.entity.split('.')[0];
+      return this._call(['light', 'switch', 'fan', 'input_boolean'].includes(domain) ? domain : 'homeassistant', 'toggle', { entity_id: m.entity });
+    }
+    if (act === 'menu' && type === 'cover') return this._openMenu(m);
+    if (act === 'navigate' && m.navigation_path) {
+      history.pushState(null, '', m.navigation_path);
+      window.dispatchEvent(new CustomEvent('location-changed', { detail: { replace: false } }));
+      return null;
+    }
+    if (act === 'more-info' && m.entity) this._moreInfo(m.entity);
+    return null;
+  }
+
+  _moreInfo(entityId) {
+    this.dispatchEvent(new CustomEvent('hass-more-info', { detail: { entityId }, bubbles: true, composed: true }));
+  }
+
+  async _action(btn, a) {
+    if (!a || !a.service) return;
+    const [domain, service] = String(a.service).split('.');
+    const ok = await this._call(domain, service, { ...(a.entity ? { entity_id: a.entity } : {}), ...(a.data || {}) });
+    btn.classList.add(ok ? 'done' : 'fail');
+    setTimeout(() => btn.classList.remove('done', 'fail'), 1500);
+  }
+
+  async _call(domain, service, data) {
+    try {
+      await this._hass.callService(domain, service, data);
+      return true;
+    } catch (e) {
+      console.warn('ha-eg-card:', domain, service, e);
+      return false;
+    }
+  }
+
+  // ---------- Rollo-Menü ----------
+
+  _openMenu(m) {
+    this._menu = m;
+    this._renderMenu(true);
+    this._el.over.hidden = false;
+    this._armMenuClose();
+  }
+
+  _armMenuClose() {
+    clearTimeout(this._menuT);
+    const s = Number(this._config.menu_close_s) || 20;
+    this._menuT = setTimeout(() => this._closeMenu(), s * 1000);
+  }
+
+  _closeMenu() {
+    clearTimeout(this._menuT);
+    this._menu = null;
+    if (this._el) {
+      this._el.over.hidden = true;
+      this._el.over.innerHTML = '';
+    }
+  }
+
+  _renderMenu(build) {
+    const m = this._menu;
+    const e = this._el;
+    if (!m || !e) return;
+    const h = this._hass;
+    const st = h.states[m.entity];
+    const pos = coverPosition(st);
+    const moving = st && (st.state === 'opening' || st.state === 'closing');
+    const stateText = !st ? 'fehlt' : st.state === 'unavailable' ? 'nicht erreichbar' : moving ? (st.state === 'opening' ? 'fährt hoch …' : 'fährt runter …') : pos === null ? st.state : pos === 100 ? 'ganz offen' : pos === 0 ? 'ganz zu' : `${Math.round(pos)} % offen`;
+    if (!build) {
+      const s = e.over.querySelector('#mstate');
+      if (s) s.textContent = stateText;
+      const v = e.over.querySelector('#mval');
+      const r = e.over.querySelector('#mrange');
+      if (v && r && pos !== null && !this._dragging) {
+        r.value = String(Math.round(pos));
+        v.textContent = `${Math.round(pos)} %`;
+      }
+      const sc = e.over.querySelector('#msched');
+      if (sc && m.schedule) sc.textContent = valueText(h.states[m.schedule]) || 'kein Zeitplan';
+      return;
+    }
+    const feat = Number(st && st.attributes && st.attributes.supported_features) || 0;
+    const canPos = pos !== null && (feat & 4 || (st && st.attributes && st.attributes.current_position !== undefined));
+    const groups = (m.groups || this._config.cover_groups || []).filter((g) => g && g.entity);
+    e.over.innerHTML = `<div class="menu" role="dialog">
+      <div class="mhd"><div class="mi">${svg(I.blinds)}</div><div><b>${esc(m.name || m.entity)}</b><span id="mstate">${esc(stateText)}</span></div><button class="x" data-m="close" aria-label="Schließen">${svg(I.close)}</button></div>
+      <div class="mrow"><button class="btn" data-m="open">${svg(I.up)}Auf</button><button class="btn" data-m="stop">${svg(I.stop)}Stopp</button><button class="btn" data-m="close_cover">${svg(I.down)}Zu</button></div>
+      ${canPos ? `<div class="slide"><div class="l"><span>Wie weit offen?</span><b class="num" id="mval">${Math.round(pos)} %</b></div><input type="range" min="0" max="100" step="5" value="${Math.round(pos)}" id="mrange">
+        <div class="quick">${[25, 50, 75].map((p) => `<button class="btn" data-pos="${p}">${p} % offen</button>`).join('')}</div></div>` : ''}
+      ${m.schedule ? `<div class="sched">${svg(I.clock)}<span>Zeitplan: <b id="msched">${esc(valueText(h.states[m.schedule]) || 'kein Zeitplan')}</b></span></div>` : ''}
+      ${groups.length ? `<div class="grp"><h2>Mehrere auf einmal</h2>${groups.map((g, i) => `<div class="grow"><span>${esc(g.name || g.entity)}</span><button class="btn" data-g="${i}" data-s="open_cover">${svg(I.up)}Auf</button><button class="btn" data-g="${i}" data-s="stop_cover">${svg(I.stop)}</button><button class="btn" data-g="${i}" data-s="close_cover">${svg(I.down)}Zu</button></div>`).join('')}</div>` : ''}
+    </div>`;
+    const id = { entity_id: m.entity };
+    const flash = async (btn, p) => {
+      this._armMenuClose();
+      const ok = await p;
+      btn.classList.add(ok ? 'done' : 'fail');
+      setTimeout(() => btn.classList.remove('done', 'fail'), 1200);
+    };
+    e.over.querySelectorAll('[data-m]').forEach((b) => b.addEventListener('click', () => {
+      const k = b.dataset.m;
+      if (k === 'close') return this._closeMenu();
+      const svc = { open: 'open_cover', stop: 'stop_cover', close_cover: 'close_cover' }[k];
+      return flash(b, this._call('cover', svc, id));
+    }));
+    e.over.querySelectorAll('[data-pos]').forEach((b) => b.addEventListener('click', () => flash(b, this._call('cover', 'set_cover_position', { ...id, position: Number(b.dataset.pos) }))));
+    e.over.querySelectorAll('[data-g]').forEach((b) => b.addEventListener('click', () => flash(b, this._call('cover', b.dataset.s, { entity_id: groups[Number(b.dataset.g)].entity }))));
+    const r = e.over.querySelector('#mrange');
+    if (r) {
+      const v = e.over.querySelector('#mval');
+      r.addEventListener('input', () => {
+        this._dragging = true;
+        v.textContent = `${r.value} %`;
+        this._armMenuClose();
+      });
+      r.addEventListener('change', () => {
+        this._dragging = false;
+        this._call('cover', 'set_cover_position', { ...id, position: Number(r.value) });
+      });
+    }
+  }
+
+  // ---------- Zeichnen ----------
+
+  _render() {
+    const h = this._hass;
+    const c = this._config;
+    const e = this._el;
+    if (!h || !e) return;
+    const now = new Date();
+    const dark = c.theme === 'dark' || (c.theme === 'auto' && h.themes && h.themes.darkMode);
+    this.setAttribute('data-theme', dark ? 'dark' : 'light');
+    const opts = { recent_s: c.recent_s };
+
+    const ov = overview(c.floors, h.states, now, opts);
+    e.head.dataset.level = ov.level;
+    e.badge.innerHTML = svg(ov.level === 'bad' ? I.alert : ov.level === 'motion' ? I.walk : I.shield);
+    e.ttl.textContent = ov.headline;
+    e.sub.textContent = ov.sub;
+    const pills = [];
+    pills.push(ov.lights.length ? `<span class="pill light">${svg(I.bulb)}${ov.lights.length} ${ov.lights.length === 1 ? 'Licht' : 'Lichter'} an</span>` : '<span class="pill">Alle Lichter aus</span>');
+    pills.push(ov.open.length ? `<span class="pill bad">${svg(I.door)}${ov.open.length} offen</span>` : '<span class="pill good">Türen und Fenster zu</span>');
+    if (ov.motion.length) pills.push(`<span class="pill motion">${svg(I.walk)}Bewegung</span>`);
+    if (ov.ring.length) pills.push('<span class="pill ring">Klingel</span>');
+    if (ov.covers) pills.push(`<span class="pill">${svg(I.blinds)}${ov.coversClosed ? `${ov.coversClosed} von ${ov.covers} Rollos unten` : 'Rollos oben'}</span>`);
+    if (ov.running.length) pills.push(`<span class="pill">${svg(I.washer)}${ov.running.join(', ')} läuft</span>`);
+    if (ov.missing) pills.push(`<span class="pill bad">${ov.missing} ohne Verbindung</span>`);
+    e.pills.innerHTML = pills.join('');
+
+    c.floors.forEach((fl, fi) => {
+      const pr = this._pr[fi];
+      const fx = [];
+      const pins = [];
+      let lights = 0;
+      fl.markers.forEach((m, mi) => {
+        const s = markerState(m, h.states, now, opts);
+        if (s.type === 'light' && s.active) lights++;
+        if (m.glow && s.active && s.type === 'light') fx.push(glowSvg(m, pr, `g${fi}-${mi}`));
+        if (m.cone && (s.active || m.cone.always)) fx.push(coneSvg(m, pr, s.active ? '' : 'idle'));
+        pins.push(pinSvg(m, s, pr, c.view, `${fi}-${mi}`));
+      });
+      const plan = this._plans[fi];
+      plan.querySelector(`[data-fx="${fi}"]`).innerHTML = fx.join('');
+      plan.querySelector(`[data-pins="${fi}"]`).innerHTML = pins.join('');
+      const sum = this.shadowRoot.querySelector(`[data-fsum="${fi}"]`);
+      if (sum) sum.innerHTML = lights ? `<span class="pill light">${svg(I.bulb)}${lights} an</span>` : fi === 0 ? 'Antippen schaltet · halten zeigt Details' : '';
+    });
+    const all = this.shadowRoot.querySelector('[data-fsum="all"]');
+    if (all) all.textContent = 'Antippen schaltet · halten zeigt Details';
+    if (this._menu) this._renderMenu(false);
+  }
+
+  static getStubConfig() {
+    return {
+      floors: [{
+        name: 'EG',
+        size: [8, 10],
+        walls: [{ from: [0, 5], to: [8, 5.15], gaps: [[3.5, 4.5]] }],
+        rooms: [{ name: 'Wohnen', pos: [4, 2.5] }, { name: 'Küche', pos: [4, 7.5] }],
+        markers: [],
+      }],
+    };
+  }
+}
+
+if (!customElements.get('ha-eg-card')) {
+  customElements.define('ha-eg-card', HaEgCard);
+  window.customCards = window.customCards || [];
+  window.customCards.push({
+    type: 'ha-eg-card',
+    name: 'ha-eg-card',
+    description: 'Grundriss als 3-D-Puppenhaus mit allen Lichtern, Rollos, Türen, Bewegungsmeldern und Geräten an ihrem Platz. Antippen schaltet, halten zeigt Details.',
+  });
+  console.info(`%c ha-eg-card ${VERSION} `, 'background:#F2B544;color:#0F1418;border-radius:3px');
+}
