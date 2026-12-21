@@ -18,7 +18,7 @@ import {
   ICONS,
 } from './logic.js';
 
-const VERSION = '0.1.0';
+const VERSION = '0.1.1';
 const DESIGN_W = 1280;
 const DESIGN_H = 1024;
 
@@ -202,7 +202,11 @@ button.tab.on{background:var(--text);color:var(--card);border-color:var(--text)}
 .slide{display:flex;flex-direction:column;gap:8px}
 .slide .l{display:flex;justify-content:space-between;font-size:13px;color:var(--muted)}
 .slide .l b{color:var(--text);font-size:15px}
-.slide input{width:100%;height:36px;accent-color:var(--text)}
+.slide input{flex:1;min-width:0;height:44px;accent-color:var(--text)}
+.srow{display:flex;align-items:center;gap:10px}
+.btn.step{width:56px;height:48px;padding:0;font-size:17px;font-variant-numeric:tabular-nums}
+.slide input::-webkit-slider-thumb{width:30px;height:30px}
+.slide input::-moz-range-thumb{width:30px;height:30px}
 .quick{display:flex;gap:8px}
 .quick .btn{flex:1;height:40px;font-size:13px}
 .sched{display:flex;align-items:center;gap:8px;font-size:13.5px;color:var(--muted);background:var(--inner);border-radius:10px;padding:10px 12px}
@@ -475,7 +479,7 @@ class HaEgCard extends HTMLElement {
     e.over.innerHTML = `<div class="menu" role="dialog">
       <div class="mhd"><div class="mi">${svg(I.blinds)}</div><div><b>${esc(m.name || m.entity)}</b><span id="mstate">${esc(stateText)}</span></div><button class="x" data-m="close" aria-label="Schließen">${svg(I.close)}</button></div>
       <div class="mrow"><button class="btn" data-m="open">${svg(I.up)}Auf</button><button class="btn" data-m="stop">${svg(I.stop)}Stopp</button><button class="btn" data-m="close_cover">${svg(I.down)}Zu</button></div>
-      ${canPos ? `<div class="slide"><div class="l"><span>Wie weit offen?</span><b class="num" id="mval">${Math.round(pos)} %</b></div><input type="range" min="0" max="100" step="5" value="${Math.round(pos)}" id="mrange">
+      ${canPos ? `<div class="slide"><div class="l"><span>Wie weit offen?</span><b class="num" id="mval">${Math.round(pos)} %</b></div><div class="srow"><button class="btn step" data-step="-1" aria-label="1 % weiter zu">−1</button><input type="range" min="0" max="100" step="1" value="${Math.round(pos)}" id="mrange"><button class="btn step" data-step="1" aria-label="1 % weiter auf">+1</button></div>
         <div class="quick">${[25, 50, 75].map((p) => `<button class="btn" data-pos="${p}">${p} % offen</button>`).join('')}</div></div>` : ''}
       ${m.schedule ? `<div class="sched">${svg(I.clock)}<span>Zeitplan: <b id="msched">${esc(valueText(h.states[m.schedule]) || 'kein Zeitplan')}</b></span></div>` : ''}
       ${groups.length ? `<div class="grp"><h2>Mehrere auf einmal</h2>${groups.map((g, i) => `<div class="grow"><span>${esc(g.name || g.entity)}</span><button class="btn" data-g="${i}" data-s="open_cover">${svg(I.up)}Auf</button><button class="btn" data-g="${i}" data-s="stop_cover">${svg(I.stop)}</button><button class="btn" data-g="${i}" data-s="close_cover">${svg(I.down)}Zu</button></div>`).join('')}</div>` : ''}
@@ -507,6 +511,19 @@ class HaEgCard extends HTMLElement {
         this._dragging = false;
         this._call('cover', 'set_cover_position', { ...id, position: Number(r.value) });
       });
+      // Feinschritte: jedes Tippen ±1 %, gefahren wird erst, wenn eine Weile nicht mehr getippt wurde
+      e.over.querySelectorAll('[data-step]').forEach((b) => b.addEventListener('click', () => {
+        const nv = Math.max(0, Math.min(100, Number(r.value) + Number(b.dataset.step)));
+        r.value = String(nv);
+        v.textContent = `${nv} %`;
+        this._dragging = true;
+        this._armMenuClose();
+        clearTimeout(this._stepT);
+        this._stepT = setTimeout(() => {
+          this._dragging = false;
+          this._call('cover', 'set_cover_position', { ...id, position: nv });
+        }, 900);
+      }));
     }
   }
 
