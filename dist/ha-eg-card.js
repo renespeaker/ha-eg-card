@@ -83,6 +83,7 @@ function normalizeFloor(fl, i) {
     walls: list('walls'),
     furniture: list('furniture'),
     marks: list('marks'),
+    ground: list('ground'),
     stairs,
     holes: list('holes'),
     rooms: list('rooms'),
@@ -289,6 +290,70 @@ const polyOf = (item, name) => {
   return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
 };
 
+/** Seite der Beschriftung ohne Kollisionsprüfung: fest per anchor, sonst nach außen (weg von der Hausmitte). */
+function labelLeft(m, X, CX) {
+  if (m.anchor === 'left') return true;
+  if (m.anchor === 'right') return false;
+  return X < CX;
+}
+
+const labelText = (m) => (m.label === false ? '' : typeof m.label === 'string' ? m.label : String(m.name || ''));
+const hits = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+
+/**
+ * Ordnet die Beschriftungen: Namen stehen nach außen (links der Hausmitte links, sonst rechts).
+ * Überdeckt ein Name einen Raumnamen, eine andere Nadel oder einen schon gesetzten Namen,
+ * wird die andere Seite versucht, danach ein kleiner Versatz nach oben oder unten.
+ * `anchor: left|right` legt die Seite fest. Ergebnis je Nadel: { left, dy }.
+ */
+function labelLayout(fl, states, pr, view) {
+  const sc = num(view.text, 1);
+  const r = 0.27 * Math.min(sc, 1.2);
+  const CX = pr.P(fl.w / 2, fl.d / 2, 0)[0];
+  const fixedBoxes = [];
+  const texts = [
+    ...fl.rooms.map((x) => ({ t: x.name, pos: x.pos, fs: x.small ? 0.26 : 0.38 })),
+    ...fl.labels.map((x) => ({ t: x.text || x.name, pos: x.pos, fs: 0.26 })),
+  ];
+  for (const l of texts) {
+    const [X, Y] = pr.P(l.pos[0], l.pos[1], 0);
+    const w = String(l.t || '').length * l.fs * 0.58 * sc;
+    fixedBoxes.push([X - w / 2, Y - l.fs * 0.8 * sc, X + w / 2, Y + l.fs * 0.15 * sc]);
+  }
+  const pins = fl.markers.map((m, i) => {
+    const z = num(m.z, num(view.pin_height, 1.2));
+    const [X, Y] = pr.P(m.pos[0], m.pos[1], z);
+    return { i, m, X, Y, s: (states && states[i]) || {} };
+  });
+  const heads = pins.map((p) => [p.X - r - 0.04, p.Y - r - 0.04, p.X + r + 0.04, p.Y + r + 0.04]);
+  const placed = [];
+  const out = pins.map((p) => ({ left: labelLeft(p.m, p.X, CX), dy: 0 }));
+  for (const p of [...pins].sort((a, b) => a.Y - b.Y || a.X - b.X)) {
+    const name = labelText(p.m);
+    const sub = p.s.sub ? String(p.s.sub) : '';
+    if (!name && !sub) continue;
+    const dx = (p.s.bar !== null && p.s.bar !== undefined) ? r + 0.25 : (p.s.ring !== null && p.s.ring !== undefined) ? r + 0.19 : r + 0.1;
+    const w = Math.max(name.length * 0.3 * 0.56, sub.length * 0.25 * 0.56) * sc + 0.04;
+    const top = (sub ? -0.27 : -0.18) * sc;
+    const bot = (sub ? 0.33 : 0.16) * sc;
+    const box = (left, dy) => (left
+      ? [p.X - dx - w, p.Y + dy + top, p.X - dx, p.Y + dy + bot]
+      : [p.X + dx, p.Y + dy + top, p.X + dx + w, p.Y + dy + bot]);
+    const pref = out[p.i].left;
+    const fixed = p.m.anchor === 'left' || p.m.anchor === 'right';
+    const sides = fixed ? [pref] : [pref, !pref];
+    const free = (b) => !fixedBoxes.some((o) => hits(b, o)) && !placed.some((o) => hits(b, o)) && !heads.some((o, j) => j !== p.i && hits(b, o));
+    let pick = null;
+    for (const dy of [0, -0.3, 0.3, -0.6, 0.6].map((v) => v * sc)) {
+      for (const left of sides) if (!pick && free(box(left, dy))) pick = { left, dy };
+      if (pick) break;
+    }
+    out[p.i] = pick || { left: pref, dy: 0 };
+    placed.push(box(out[p.i].left, out[p.i].dy));
+  }
+  return out;
+}
+
 /** Wo die Nadel steht und wie weit Beschriftungen ragen, damit der Bildausschnitt alles fasst. */
 function extentPoints(fl, pr, view) {
   const H = num(view.wall_height, 0.8);
@@ -301,7 +366,7 @@ function extentPoints(fl, pr, view) {
     const label = String(m.name || '');
     const tw = (label.length * 0.3 * 0.56 + 0.45) * s;
     out.push([X - 0.5, Y - 0.5], [X + 0.5, Y + 0.55]);
-    out.push(m.anchor === 'left' ? [X - tw, Y] : [X + tw, Y]);
+    out.push(labelLeft(m, X, pr.P(fl.w / 2, fl.d / 2, 0)[0]) ? [X - tw, Y] : [X + tw, Y]);
     out.push(pr.P(m.pos[0], m.pos[1], 0));
     if (m.cone) {
       const c = m.cone;
@@ -353,6 +418,12 @@ function floorLayers(fl, view = DEFAULT_VIEW) {
   const { P } = pr;
   const { w, d, t } = fl;
   const under = [];
+  // Außenbereich nur angedeutet: Rasen, Pflaster, Terrasse, Straße; zählt nicht zum Bildausschnitt
+  for (const g of fl.ground) {
+    if (num(g.height, 0) > 0) continue;
+    const kind = ['lawn', 'paving', 'terrace', 'street', 'bed'].includes(g.kind) ? g.kind : 'paving';
+    under.push(`<polygon class="gd gd-${kind}" points="${pts(polyOf(g, 'ground').map(([x, y]) => P(x, y)))}"/>`);
+  }
   under.push(`<polygon class="sh" points="${pts([[0.12, 0.25], [w + 0.18, 0.25], [w + 0.18, d + 0.2], [0.12, d + 0.2]].map(([x, y]) => P(x, y)))}"/>`);
   const holes = fl.holes.map((h, i) => h.map((p) => pair(p, `holes[${i}]`)));
   for (const h of holes) under.push(`<polygon class="hole" points="${pts(h.map(([x, y]) => P(x, y)))}"/>`);
@@ -383,6 +454,10 @@ function floorLayers(fl, view = DEFAULT_VIEW) {
     const z1 = num(st.z1, 0);
     if (z1 <= 0) continue;
     sc.prism(polyOf(st, 'stairs'), num(st.z0, 0), Math.min(z1, H + 0.01), 'st');
+  }
+  for (const g of fl.ground) {
+    const hgt = num(g.height, 0);
+    if (hgt > 0) sc.prism(polyOf(g, 'ground'), 0, Math.min(hgt, H), 'ob');
   }
   for (const fu of fl.furniture) sc.prism(polyOf(fu, 'furniture'), 0, Math.min(num(fu.height, 0.9), H + 0.2), 'fu');
   for (const mk of fl.marks) {
@@ -653,13 +728,14 @@ function iconName(m, type) {
  * Eine Nadel: Schatten am Boden, Stiel, Kopf mit Symbol, Name und Zustand daneben.
  * `idx` landet in data-pin, damit die Karte Antippen und Halten zuordnen kann.
  */
-function pinSvg(m, s, pr, view, idx) {
+function pinSvg(m, s, pr, view, idx, lay) {
   const sc = num(view.text, 1);
   const z = num(m.z, num(view.pin_height, 1.2));
   const [X, Y] = pr.P(m.pos[0], m.pos[1], z);
   const [X0, Y0] = pr.P(m.pos[0], m.pos[1], 0);
   const r = 0.27 * Math.min(sc, 1.2);
-  const left = m.anchor === 'left';
+  const left = lay ? lay.left : m.anchor === 'left';
+  const ly = lay ? lay.dy : 0;
   const o = [];
   o.push(`<ellipse class="psh" cx="${f(X0)}" cy="${f(Y0)}" rx="0.13" ry="${f(0.13 * pr.ct)}"/>`);
   o.push(`<line class="pst" x1="${f(X0)}" y1="${f(Y0)}" x2="${f(X)}" y2="${f(Y - r)}"/>`);
@@ -685,10 +761,10 @@ function pinSvg(m, s, pr, view, idx) {
     dx = r + 0.25;
   }
   const tx = left ? X - dx : X + dx;
-  const name = m.label === false ? '' : typeof m.label === 'string' ? m.label : m.name || '';
+  const name = labelText(m);
   const anchor = left ? 'end' : 'start';
-  if (name) o.push(`<text class="pnm" x="${f(tx)}" y="${f(Y + (s.sub ? -0.025 : 0.1) * sc)}" text-anchor="${anchor}" font-size="${f(0.3 * sc)}">${esc(name)}</text>`);
-  if (s.sub) o.push(`<text class="psb" x="${f(tx)}" y="${f(Y + 0.26 * sc)}" text-anchor="${anchor}" font-size="${f(0.25 * sc)}">${esc(s.sub)}</text>`);
+  if (name) o.push(`<text class="pnm" x="${f(tx)}" y="${f(Y + ly + (s.sub ? -0.025 : 0.1) * sc)}" text-anchor="${anchor}" font-size="${f(0.3 * sc)}">${esc(name)}</text>`);
+  if (s.sub) o.push(`<text class="psb" x="${f(tx)}" y="${f(Y + ly + 0.26 * sc)}" text-anchor="${anchor}" font-size="${f(0.25 * sc)}">${esc(s.sub)}</text>`);
   o.push(`<circle class="phit" cx="${f(X)}" cy="${f(Y)}" r="0.55"/>`);
   return `<g class="pin t-${s.tone}${s.active ? ' on' : ''}${s.missing ? ' miss' : ''}" data-pin="${idx}">${o.join('')}</g>`;
 }
@@ -754,7 +830,7 @@ function overview(floors, states, now, opts = {}) {
 }
 
 
-const VERSION = '0.1.1';
+const VERSION = '0.1.3';
 const DESIGN_W = 1280;
 const DESIGN_H = 1024;
 
@@ -791,10 +867,12 @@ const STYLE = `
   --bg:#F2F4F6;--card:#FFFFFF;--inner:#EEF1F4;--line:#D9DFE5;--text:#16202A;--muted:#55626E;--border:#B5C0CA;
   --accent:#F2B544;--good:#1E9E7A;--warn:#C98A00;--bad:#D64545;--motion:#E07B39;--ring:#7C4DDB;
   --light:#E0A800;--off:#9AA3AD;--panel:#4A525C;
-  --fl:#F4F6F8;--wt:#2A3038;--wf:#8A939D;--ws:#A9B1BA;--gl:#9AA4AE;--fut:#D6DBE0;--fuf:#B8BFC6;--stt:#E9ECEF;--stf:#D5D9DE;--hole:#D5D9DE;--sh:rgba(20,30,40,.10)}
+  --fl:#F4F6F8;--wt:#2A3038;--wf:#8A939D;--ws:#A9B1BA;--gl:#9AA4AE;--fut:#D6DBE0;--fuf:#B8BFC6;--stt:#E9ECEF;--stf:#D5D9DE;--hole:#D5D9DE;--sh:rgba(20,30,40,.10);
+  --lawn:#EAEEE8;--bed:#E1E7DE;--pave:#ECEEF0;--street:#E2E5E8;--obt:#E6E9EC;--obf:#CBD1D7}
 :host([data-theme="dark"]){--bg:#0F1418;--card:#182028;--inner:#1F2933;--line:#26313B;--text:#E8EEF2;--muted:#9AA8B4;--border:#33414D;
   --good:#5FD4B1;--warn:#F2B544;--bad:#FF6B6B;--motion:#FF9F5A;--ring:#B49CFF;--light:#FFD43B;--off:#6B7682;--panel:#CFD6DD;
-  --fl:#222B34;--wt:#E3E8ED;--wf:#4B5560;--ws:#5D6873;--gl:#56636F;--fut:#55616D;--fuf:#3A4450;--stt:#4A5560;--stf:#2F3842;--hole:#2F3842;--sh:rgba(0,0,0,.35)}
+  --fl:#222B34;--wt:#E3E8ED;--wf:#4B5560;--ws:#5D6873;--gl:#56636F;--fut:#55616D;--fuf:#3A4450;--stt:#4A5560;--stf:#2F3842;--hole:#2F3842;--sh:rgba(0,0,0,.35);
+  --lawn:#1C2420;--bed:#1F2823;--pave:#1E262E;--street:#141A20;--obt:#2A333C;--obf:#222A32}
 *{box-sizing:border-box}
 .stage{position:absolute;left:0;top:0;width:${DESIGN_W}px;height:${DESIGN_H}px;transform-origin:0 0;padding:16px;display:grid;gap:12px;
   grid-template-rows:112px minmax(0,1fr);background:var(--bg);color:var(--text);font-size:13px;line-height:1.3}
@@ -848,6 +926,9 @@ button.tab.on{background:var(--text);color:var(--card);border-color:var(--text)}
 .gt,.gf,.gs{fill:var(--gl);opacity:.55}
 .fut{fill:var(--fut);stroke:var(--wf);stroke-width:.01}.fuf,.fus{fill:var(--fuf);stroke:var(--wf);stroke-width:.008}
 .stt{fill:var(--stt);stroke:var(--wf);stroke-width:.01}.stf,.sts{fill:var(--stf);stroke:var(--wf);stroke-width:.008}
+.gd{stroke:none}
+.gd-lawn{fill:var(--lawn)}.gd-bed{fill:var(--bed)}.gd-paving{fill:var(--pave)}.gd-terrace{fill:var(--pave);stroke:var(--line);stroke-width:.015}.gd-street{fill:var(--street)}
+.obt{fill:var(--obt);stroke:var(--line);stroke-width:.012}.obf,.obs{fill:var(--obf)}
 .mk{fill:none;stroke:var(--wf);stroke-width:.02}.mkf{fill:var(--stf);stroke:var(--wf);stroke-width:.015}
 .rm{fill:var(--text);font-weight:650;text-anchor:middle}
 .rms{fill:var(--muted);font-weight:500;text-anchor:middle;letter-spacing:.02em}
@@ -1389,12 +1470,14 @@ class HaEgCard extends HTMLElement {
       const fx = [];
       const pins = [];
       let lights = 0;
+      const st = fl.markers.map((m) => markerState(m, h.states, now, opts));
+      const lay = labelLayout(fl, st, pr, c.view);
       fl.markers.forEach((m, mi) => {
-        const s = markerState(m, h.states, now, opts);
+        const s = st[mi];
         if (s.type === 'light' && s.active) lights++;
         if (m.glow && s.active && s.type === 'light') fx.push(glowSvg(m, pr, `g${fi}-${mi}`));
         if (m.cone && (s.active || m.cone.always)) fx.push(coneSvg(m, pr, s.active ? '' : 'idle'));
-        pins.push(pinSvg(m, s, pr, c.view, `${fi}-${mi}`));
+        pins.push(pinSvg(m, s, pr, c.view, `${fi}-${mi}`, lay[mi]));
       });
       const plan = this._plans[fi];
       plan.querySelector(`[data-fx="${fi}"]`).innerHTML = fx.join('');
