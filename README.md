@@ -110,7 +110,7 @@ Alles in Metern, vom Hausplan abgelesen. **x** läuft von links nach rechts, **y
 | `entity` | Entität; ohne Entität ist die Nadel nur ein Hinweis (z. B. Wall Panel) |
 | `name`, `short` | Beschriftung und Kurzname für den Kopf |
 | `pos`, `z` | Lage am Boden und Höhe des Nadelkopfs |
-| `anchor` | `left` setzt die Beschriftung links neben die Nadel |
+| `anchor` | Seite der Beschriftung fest auf `left` oder `right`. Ohne Angabe ordnet die Karte selbst: Namen stehen nach außen, und wo sie etwas verdecken würden, wechseln sie die Seite oder rücken etwas hoch oder runter |
 | `type` | wird erkannt; setzen, wenn es nicht passt: `light`, `switch`, `cover`, `motion`, `opening`, `bell`, `appliance`, `info` (z. B. `type: light` für einen Lichtschalter, der als `switch.` angelegt ist) |
 | `icon` | `bulb`, `blinds`, `camera`, `walk`, `door`, `window`, `washer`, `dishwasher`, `stove`, `oven`, `server`, `battery`, `tablet`, `bell`, `plug`, `switch`, `dot` oder ein passender `mdi:`-Name |
 | `glow` | Raum, der bei Licht an leuchtet: `[x0, y0, x1, y1]` |

@@ -4,6 +4,20 @@
 const W = 9;
 const D = 11;
 
+// Außenbereich, nur angedeutet: Rasen hinten, Terrasse, Vorgarten mit Weg, Einfahrt, Gartenhaus
+const GROUND = [
+  { from: [-5, -6], to: [14, 0], kind: 'lawn' },
+  { from: [0.5, -1.5], to: [5.5, 0], kind: 'terrace' },
+  { from: [-5, 0], to: [0, 11], kind: 'lawn' },
+  { from: [9, 0], to: [14, 11], kind: 'lawn' },
+  { from: [-5, 11], to: [3.8, 16], kind: 'bed' },
+  { from: [3.8, 11], to: [5.0, 16], kind: 'paving' },
+  { from: [5.0, 11], to: [9.5, 16], kind: 'bed' },
+  { from: [9.5, 4], to: [12.5, 16], kind: 'paving' },
+  { from: [-5, 16], to: [14, 22], kind: 'street' },
+  { from: [10, -4.5], to: [12.5, -2.5], height: 1.6 },
+];
+
 export const CONFIG = {
   title: 'Musterhaus',
   cover_groups: [
@@ -45,42 +59,31 @@ export const CONFIG = {
       stairs: [{ from: [5.9, 6.1], to: [6.9, 9.6], steps: 14, rise: 0.19, up: 'back' }],
       rooms: [
         { name: 'Wohnen / Essen', pos: [3.2, 3.0] },
-        { name: 'Küche', pos: [2.3, 6.8] },
+        { name: 'Küche', pos: [1.7, 8.0] },
         { name: 'Diele', pos: [4.7, 9.9] },
         { name: 'WC', pos: [8.0, 10.0] },
       ],
-      // Außenbereich, nur angedeutet: Rasen hinten, Terrasse, Vorgarten mit Weg, Einfahrt, Gartenhaus
-      ground: [
-        { from: [-5, -6], to: [14, 0], kind: 'lawn' },
-        { from: [0.5, -1.5], to: [5.5, 0], kind: 'terrace' },
-        { from: [-5, 0], to: [0, 11], kind: 'lawn' },
-        { from: [9, 0], to: [14, 11], kind: 'lawn' },
-        { from: [-5, 11], to: [3.8, 16], kind: 'bed' },
-        { from: [3.8, 11], to: [5.0, 16], kind: 'paving' },
-        { from: [5.0, 11], to: [9.5, 16], kind: 'bed' },
-        { from: [9.5, 4], to: [12.5, 16], kind: 'paving' },
-        { from: [-5, 16], to: [14, 22], kind: 'street' },
-        { from: [10, -4.5], to: [12.5, -2.5], height: 1.6 },
-      ],
-      labels: [{ text: 'STRASSE', pos: [4.5, 17.2] }, { text: 'TERRASSE', pos: [4.0, -0.8] }],
+      ground: GROUND,
+      labels: [{ text: 'STRASSE', pos: [4.5, 17.2] }],
       markers: [
         { entity: 'light.wohnzimmer', name: 'Licht Wohnen', short: 'Wohnen', pos: [4.2, 3.6], z: 1.3, glow: [0.3, 0.3, 8.7, 6.0] },
         { entity: 'light.kueche', name: 'Licht Küche', short: 'Küche', pos: [2.3, 8.3], z: 1.6, glow: [0.3, 6.15, 3.45, 10.7] },
-        { entity: 'switch.kochfeld', name: 'Kochfeld', pos: [0.62, 6.95], z: 1.3, anchor: 'left', icon: 'stove' },
-        { entity: 'switch.geschirrspueler', name: 'Geschirrspüler', short: 'Spülmaschine', pos: [0.62, 9.3], z: 1.0, anchor: 'left', icon: 'dishwasher', operation: 'sensor.geschirrspueler_betrieb', progress: 'sensor.geschirrspueler_fortschritt', finish: 'sensor.geschirrspueler_ende' },
+        { entity: 'switch.kochfeld', name: 'Kochfeld', pos: [0.62, 6.95], z: 1.3, icon: 'stove' },
+        { entity: 'switch.geschirrspueler', name: 'Geschirrspüler', short: 'Spülmaschine', pos: [0.62, 9.3], z: 1.0, icon: 'dishwasher', operation: 'sensor.geschirrspueler_betrieb', progress: 'sensor.geschirrspueler_fortschritt', finish: 'sensor.geschirrspueler_ende' },
         { entity: 'binary_sensor.terrassentuer', name: 'Terrassentür', pos: [2.8, 0.15], z: 1.8 },
-        { entity: 'cover.rollo_terrasse', name: 'Rollo Terrasse', pos: [1.5, 0.15], z: 0.9, anchor: 'left', schedule: 'sensor.rollo_terrasse_plan' },
+        { entity: 'cover.rollo_terrasse', name: 'Rollo Terrasse', pos: [1.5, 0.15], z: 0.9, schedule: 'sensor.rollo_terrasse_plan' },
         { entity: 'cover.rollo_wohnen', name: 'Rollo Wohnen', pos: [6.6, 0.15], z: 0.9, schedule: 'sensor.rollo_wohnen_plan' },
-        { entity: 'cover.rollo_kueche', name: 'Rollo Küche', pos: [1.8, 10.85], z: 0.6, anchor: 'left' },
-        { entity: 'binary_sensor.garten_bewegung', name: 'Kamera Garten', short: 'Garten', pos: [8.4, -0.3], z: 2.2, anchor: 'left', icon: 'camera', cone: { direction: -120, spread: 80, length: 3.2 } },
+        { entity: 'cover.rollo_kueche', name: 'Rollo Küche', pos: [1.8, 10.85], z: 0.6 },
+        { entity: 'binary_sensor.garten_bewegung', name: 'Kamera Garten', short: 'Garten', pos: [8.4, -0.3], z: 2.2, icon: 'camera', cone: { direction: -120, spread: 80, length: 3.2 } },
         { entity: 'event.klingel', name: 'Klingel', pos: [4.55, 11.4], z: 1.2, icon: 'bell' },
         { name: 'Wall Panel', pos: [3.62, 7.95], z: 1.6, icon: 'tablet', summary: false },
-        { entity: 'sensor.server_status', name: 'Home Assistant', pos: [8.1, 7.0], z: 1.5, anchor: 'left', icon: 'server', status: 'sensor.server_status', navigation_path: '/wandpanel/system' },
+        { entity: 'sensor.server_status', name: 'Home Assistant', pos: [8.1, 7.0], z: 1.5, icon: 'server', status: 'sensor.server_status', navigation_path: '/wandpanel/system' },
       ],
     },
     {
       name: 'OG',
       title: 'Obergeschoss',
+      ground: GROUND,
       size: [W, D],
       wall: 0.3,
       openings: [
@@ -105,14 +108,14 @@ export const CONFIG = {
         { name: 'Kind 2', pos: [6.6, 2.6] },
         { name: 'Flur', pos: [4.5, 5.75] },
         { name: 'Eltern', pos: [1.9, 9.0] },
-        { name: 'Bad', pos: [8.0, 8.6] },
+        { name: 'Bad', pos: [6.9, 9.3] },
       ],
       markers: [
-        { entity: 'light.kind_1', name: 'Licht Kind 1', short: 'Kind 1', pos: [2.0, 4.75], z: 1.3, anchor: 'left', glow: [0.3, 0.3, 4.4, 5.0], value: 'sensor.licht_kind_1_leistung' },
+        { entity: 'light.kind_1', name: 'Licht Kind 1', short: 'Kind 1', pos: [2.0, 4.75], z: 1.3, glow: [0.3, 0.3, 4.4, 5.0], value: 'sensor.licht_kind_1_leistung' },
         { entity: 'light.kind_2', name: 'Licht Kind 2', short: 'Kind 2', pos: [7.0, 4.75], z: 1.3, glow: [4.55, 0.3, 8.7, 5.0] },
-        { entity: 'switch.waschmaschine', name: 'Waschmaschine', pos: [8.05, 10.2], z: 1.8, anchor: 'left', icon: 'washer', operation: 'sensor.waschmaschine_betrieb', progress: 'sensor.waschmaschine_fortschritt', finish: 'sensor.waschmaschine_ende' },
+        { entity: 'switch.waschmaschine', name: 'Waschmaschine', pos: [8.05, 10.2], z: 1.8, icon: 'washer', operation: 'sensor.waschmaschine_betrieb', progress: 'sensor.waschmaschine_fortschritt', finish: 'sensor.waschmaschine_ende' },
         { entity: 'binary_sensor.fenster_bad', name: 'Fenster Bad', pos: [7.4, 10.85], z: 1.0, icon: 'window' },
-        { entity: 'cover.rollo_eltern', name: 'Rollo Eltern', pos: [2.1, 10.85], z: 0.8, anchor: 'left' },
+        { entity: 'cover.rollo_eltern', name: 'Rollo Eltern', pos: [2.1, 10.85], z: 0.8 },
       ],
     },
   ],

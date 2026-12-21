@@ -8,6 +8,7 @@ import {
   projection,
   viewBox,
   floorLayers,
+  labelLayout,
   markerType,
   markerState,
   coverPosition,
@@ -116,6 +117,21 @@ test('Außenbereich: Flächen unter dem Haus, Nebengebäude als Block, Bildgrö�
   assert.match(eg.scene, /class="obt"/, 'Gartenhaus als Block');
   const ohne = normalizeConfig({ ...CONFIG, floors: [{ ...CONFIG.floors[0], ground: [] }] });
   assert.deepEqual(viewBox([c.floors[0]], c.view), viewBox(ohne.floors, ohne.view));
+});
+
+test('Beschriftungen: nach außen, ohne Überdeckung, anchor bleibt fest', () => {
+  const fl = normalizeConfig({ floors: [{ ...floor, markers: [
+    { entity: 'light.a', name: 'Links', pos: [0.8, 3] },
+    { entity: 'light.b', name: 'Rechts', pos: [7.5, 3] },
+    { entity: 'light.c', name: 'Daneben', pos: [8.2, 3] },
+    { entity: 'light.d', name: 'Fest', pos: [0.8, 6], anchor: 'right' },
+  ] }] }).floors[0];
+  const view = { rotate: 0, tilt: 42, text: 1 };
+  const pr = projection(8, 10, view);
+  const lay = labelLayout(fl, fl.markers.map(() => ({})), pr, view);
+  assert.equal(lay[0].left, true, 'links der Mitte steht der Name links');
+  assert.equal(lay[3].left, false, 'anchor right bleibt');
+  assert.ok(!(lay[1].left === false && lay[1].dy === 0 && lay[2].left === true && lay[2].dy === 0), 'Nachbarn überdecken sich nicht');
 });
 
 test('Art der Nadel', () => {

@@ -8,6 +8,7 @@ import {
   markerType,
   tapAction,
   pinSvg,
+  labelLayout,
   coneSvg,
   glowSvg,
   overview,
@@ -18,7 +19,7 @@ import {
   ICONS,
 } from './logic.js';
 
-const VERSION = '0.1.2';
+const VERSION = '0.1.3';
 const DESIGN_W = 1280;
 const DESIGN_H = 1024;
 
@@ -658,12 +659,14 @@ class HaEgCard extends HTMLElement {
       const fx = [];
       const pins = [];
       let lights = 0;
+      const st = fl.markers.map((m) => markerState(m, h.states, now, opts));
+      const lay = labelLayout(fl, st, pr, c.view);
       fl.markers.forEach((m, mi) => {
-        const s = markerState(m, h.states, now, opts);
+        const s = st[mi];
         if (s.type === 'light' && s.active) lights++;
         if (m.glow && s.active && s.type === 'light') fx.push(glowSvg(m, pr, `g${fi}-${mi}`));
         if (m.cone && (s.active || m.cone.always)) fx.push(coneSvg(m, pr, s.active ? '' : 'idle'));
-        pins.push(pinSvg(m, s, pr, c.view, `${fi}-${mi}`));
+        pins.push(pinSvg(m, s, pr, c.view, `${fi}-${mi}`, lay[mi]));
       });
       const plan = this._plans[fi];
       plan.querySelector(`[data-fx="${fi}"]`).innerHTML = fx.join('');

@@ -290,6 +290,70 @@ const polyOf = (item, name) => {
   return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
 };
 
+/** Seite der Beschriftung ohne Kollisionsprüfung: fest per anchor, sonst nach außen (weg von der Hausmitte). */
+function labelLeft(m, X, CX) {
+  if (m.anchor === 'left') return true;
+  if (m.anchor === 'right') return false;
+  return X < CX;
+}
+
+const labelText = (m) => (m.label === false ? '' : typeof m.label === 'string' ? m.label : String(m.name || ''));
+const hits = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+
+/**
+ * Ordnet die Beschriftungen: Namen stehen nach außen (links der Hausmitte links, sonst rechts).
+ * Überdeckt ein Name einen Raumnamen, eine andere Nadel oder einen schon gesetzten Namen,
+ * wird die andere Seite versucht, danach ein kleiner Versatz nach oben oder unten.
+ * `anchor: left|right` legt die Seite fest. Ergebnis je Nadel: { left, dy }.
+ */
+function labelLayout(fl, states, pr, view) {
+  const sc = num(view.text, 1);
+  const r = 0.27 * Math.min(sc, 1.2);
+  const CX = pr.P(fl.w / 2, fl.d / 2, 0)[0];
+  const fixedBoxes = [];
+  const texts = [
+    ...fl.rooms.map((x) => ({ t: x.name, pos: x.pos, fs: x.small ? 0.26 : 0.38 })),
+    ...fl.labels.map((x) => ({ t: x.text || x.name, pos: x.pos, fs: 0.26 })),
+  ];
+  for (const l of texts) {
+    const [X, Y] = pr.P(l.pos[0], l.pos[1], 0);
+    const w = String(l.t || '').length * l.fs * 0.58 * sc;
+    fixedBoxes.push([X - w / 2, Y - l.fs * 0.8 * sc, X + w / 2, Y + l.fs * 0.15 * sc]);
+  }
+  const pins = fl.markers.map((m, i) => {
+    const z = num(m.z, num(view.pin_height, 1.2));
+    const [X, Y] = pr.P(m.pos[0], m.pos[1], z);
+    return { i, m, X, Y, s: (states && states[i]) || {} };
+  });
+  const heads = pins.map((p) => [p.X - r - 0.04, p.Y - r - 0.04, p.X + r + 0.04, p.Y + r + 0.04]);
+  const placed = [];
+  const out = pins.map((p) => ({ left: labelLeft(p.m, p.X, CX), dy: 0 }));
+  for (const p of [...pins].sort((a, b) => a.Y - b.Y || a.X - b.X)) {
+    const name = labelText(p.m);
+    const sub = p.s.sub ? String(p.s.sub) : '';
+    if (!name && !sub) continue;
+    const dx = (p.s.bar !== null && p.s.bar !== undefined) ? r + 0.25 : (p.s.ring !== null && p.s.ring !== undefined) ? r + 0.19 : r + 0.1;
+    const w = Math.max(name.length * 0.3 * 0.56, sub.length * 0.25 * 0.56) * sc + 0.04;
+    const top = (sub ? -0.27 : -0.18) * sc;
+    const bot = (sub ? 0.33 : 0.16) * sc;
+    const box = (left, dy) => (left
+      ? [p.X - dx - w, p.Y + dy + top, p.X - dx, p.Y + dy + bot]
+      : [p.X + dx, p.Y + dy + top, p.X + dx + w, p.Y + dy + bot]);
+    const pref = out[p.i].left;
+    const fixed = p.m.anchor === 'left' || p.m.anchor === 'right';
+    const sides = fixed ? [pref] : [pref, !pref];
+    const free = (b) => !fixedBoxes.some((o) => hits(b, o)) && !placed.some((o) => hits(b, o)) && !heads.some((o, j) => j !== p.i && hits(b, o));
+    let pick = null;
+    for (const dy of [0, -0.3, 0.3, -0.6, 0.6].map((v) => v * sc)) {
+      for (const left of sides) if (!pick && free(box(left, dy))) pick = { left, dy };
+      if (pick) break;
+    }
+    out[p.i] = pick || { left: pref, dy: 0 };
+    placed.push(box(out[p.i].left, out[p.i].dy));
+  }
+  return out;
+}
+
 /** Wo die Nadel steht und wie weit Beschriftungen ragen, damit der Bildausschnitt alles fasst. */
 function extentPoints(fl, pr, view) {
   const H = num(view.wall_height, 0.8);
@@ -302,7 +366,7 @@ function extentPoints(fl, pr, view) {
     const label = String(m.name || '');
     const tw = (label.length * 0.3 * 0.56 + 0.45) * s;
     out.push([X - 0.5, Y - 0.5], [X + 0.5, Y + 0.55]);
-    out.push(m.anchor === 'left' ? [X - tw, Y] : [X + tw, Y]);
+    out.push(labelLeft(m, X, pr.P(fl.w / 2, fl.d / 2, 0)[0]) ? [X - tw, Y] : [X + tw, Y]);
     out.push(pr.P(m.pos[0], m.pos[1], 0));
     if (m.cone) {
       const c = m.cone;
@@ -664,13 +728,14 @@ function iconName(m, type) {
  * Eine Nadel: Schatten am Boden, Stiel, Kopf mit Symbol, Name und Zustand daneben.
  * `idx` landet in data-pin, damit die Karte Antippen und Halten zuordnen kann.
  */
-function pinSvg(m, s, pr, view, idx) {
+function pinSvg(m, s, pr, view, idx, lay) {
   const sc = num(view.text, 1);
   const z = num(m.z, num(view.pin_height, 1.2));
   const [X, Y] = pr.P(m.pos[0], m.pos[1], z);
   const [X0, Y0] = pr.P(m.pos[0], m.pos[1], 0);
   const r = 0.27 * Math.min(sc, 1.2);
-  const left = m.anchor === 'left';
+  const left = lay ? lay.left : m.anchor === 'left';
+  const ly = lay ? lay.dy : 0;
   const o = [];
   o.push(`<ellipse class="psh" cx="${f(X0)}" cy="${f(Y0)}" rx="0.13" ry="${f(0.13 * pr.ct)}"/>`);
   o.push(`<line class="pst" x1="${f(X0)}" y1="${f(Y0)}" x2="${f(X)}" y2="${f(Y - r)}"/>`);
@@ -696,10 +761,10 @@ function pinSvg(m, s, pr, view, idx) {
     dx = r + 0.25;
   }
   const tx = left ? X - dx : X + dx;
-  const name = m.label === false ? '' : typeof m.label === 'string' ? m.label : m.name || '';
+  const name = labelText(m);
   const anchor = left ? 'end' : 'start';
-  if (name) o.push(`<text class="pnm" x="${f(tx)}" y="${f(Y + (s.sub ? -0.025 : 0.1) * sc)}" text-anchor="${anchor}" font-size="${f(0.3 * sc)}">${esc(name)}</text>`);
-  if (s.sub) o.push(`<text class="psb" x="${f(tx)}" y="${f(Y + 0.26 * sc)}" text-anchor="${anchor}" font-size="${f(0.25 * sc)}">${esc(s.sub)}</text>`);
+  if (name) o.push(`<text class="pnm" x="${f(tx)}" y="${f(Y + ly + (s.sub ? -0.025 : 0.1) * sc)}" text-anchor="${anchor}" font-size="${f(0.3 * sc)}">${esc(name)}</text>`);
+  if (s.sub) o.push(`<text class="psb" x="${f(tx)}" y="${f(Y + ly + 0.26 * sc)}" text-anchor="${anchor}" font-size="${f(0.25 * sc)}">${esc(s.sub)}</text>`);
   o.push(`<circle class="phit" cx="${f(X)}" cy="${f(Y)}" r="0.55"/>`);
   return `<g class="pin t-${s.tone}${s.active ? ' on' : ''}${s.missing ? ' miss' : ''}" data-pin="${idx}">${o.join('')}</g>`;
 }
@@ -765,7 +830,7 @@ function overview(floors, states, now, opts = {}) {
 }
 
 
-const VERSION = '0.1.2';
+const VERSION = '0.1.3';
 const DESIGN_W = 1280;
 const DESIGN_H = 1024;
 
@@ -1405,12 +1470,14 @@ class HaEgCard extends HTMLElement {
       const fx = [];
       const pins = [];
       let lights = 0;
+      const st = fl.markers.map((m) => markerState(m, h.states, now, opts));
+      const lay = labelLayout(fl, st, pr, c.view);
       fl.markers.forEach((m, mi) => {
-        const s = markerState(m, h.states, now, opts);
+        const s = st[mi];
         if (s.type === 'light' && s.active) lights++;
         if (m.glow && s.active && s.type === 'light') fx.push(glowSvg(m, pr, `g${fi}-${mi}`));
         if (m.cone && (s.active || m.cone.always)) fx.push(coneSvg(m, pr, s.active ? '' : 'idle'));
-        pins.push(pinSvg(m, s, pr, c.view, `${fi}-${mi}`));
+        pins.push(pinSvg(m, s, pr, c.view, `${fi}-${mi}`, lay[mi]));
       });
       const plan = this._plans[fi];
       plan.querySelector(`[data-fx="${fi}"]`).innerHTML = fx.join('');
