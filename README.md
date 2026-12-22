@@ -84,6 +84,8 @@ Alles in Metern, vom Hausplan abgelesen. **x** läuft von links nach rechts, **y
 | `view.text` | Faktor für Schrift und Nadeln | `1` |
 | `energy` | Energiezeile: Entitäten `solar`, `soc` (Ladestand), `battery` (Speicherleistung: plus lädt, minus entlädt), `house`, `grid_import`, `grid_export`. `invert_battery: true` dreht das Vorzeichen, `navigation_path` ist das Ziel beim Antippen. Was fehlt, erscheint nicht | – |
 | `sun` | Sonne im Plan: `entity` (Standard `sun.sun`), `front_azimuth` (Himmelsrichtung der Straßenseite in Grad: 90 Ost, 180 Süd, 270 West; Standard `180`), `weather` (Wetter-Entität, damit bei Wolken kein Fenster leuchtet), `min_elevation` (ab dieser Sonnenhöhe zählt direkte Sonne, Standard `3`) | – |
+| `season` | Jahreszeit der Bilder fest vorgeben: `spring`, `summer`, `autumn`, `winter` oder `snow` | nach Datum und Wetter |
+| `snow` | Schnee: `hours` (so lange bleibt er nach dem letzten Schneefall liegen, höchstens bis 3 Grad), `entity` (eigene Entität entscheidet: `on` oder Wert über 0), `false` schaltet Schnee aus | Wetter aus `sun.weather`, 12 Stunden |
 | `night` | Nachtansicht: `false` aus, `true` immer an | folgt `sun` |
 | `control` | Knopf „Alles steuern“ im Kopf | `true` |
 | `cover_groups` | Rollo-Gruppen im Rollo-Menü: Liste mit `entity`, `name` | – |
@@ -109,6 +111,7 @@ Alles in Metern, vom Hausplan abgelesen. **x** läuft von links nach rechts, **y
 | `rooms` | Raumnamen: `name`, `pos`, `small` |
 | `labels` | weitere Beschriftungen: `text`, `pos` |
 | `ground` | Außenbereich, leicht angedeutet: Flächen mit `from`/`to` oder `poly` und `kind` (`lawn` Rasen, `bed` Beet, `paving` Pflaster, `terrace` Terrasse, `street` Straße). Mit `height` wird daraus ein flacher Block (Garage, Gartenhaus), mit `open` (`front`, `back`, `left`, `right`) eine Garage ohne Dach, die an dieser Seite offen ist. Zählt nicht zur Bildgröße, der Plan bleibt so groß wie ohne. |
+| `picture` | Bild statt des gezeichneten Hauses, siehe [Eigene Bilder](#eigene-bilder) |
 | `markers` | Nadeln, siehe unten |
 
 ### Nadel
@@ -122,6 +125,7 @@ Alles in Metern, vom Hausplan abgelesen. **x** läuft von links nach rechts, **y
 | `type` | wird erkannt; setzen, wenn es nicht passt: `light`, `switch`, `cover`, `motion`, `opening`, `bell`, `appliance`, `info` (z. B. `type: light` für einen Lichtschalter, der als `switch.` angelegt ist). `type: motion` geht auch mit `image.` oder `event.`, wenn deren Zustand der Zeitpunkt der letzten Bewegung ist |
 | `icon` | `bulb`, `blinds`, `camera`, `walk`, `door`, `window`, `washer`, `dishwasher`, `stove`, `oven`, `server`, `battery`, `tablet`, `bell`, `plug`, `switch`, `dot` oder ein passender `mdi:`-Name |
 | `glow` | Raum, der bei Licht an leuchtet: `[x0, y0, x1, y1]` |
+| `light_picture` | Lichtebene dieser Lampe zum Bild, siehe [Eigene Bilder](#eigene-bilder) |
 | `cone` | Sichtkegel bei Bewegung: `direction` (Grad im Plan: 0 = nach rechts, 90 = nach vorn, -90 = nach hinten), `spread`, `length`, `always` |
 | `value` | Entität, deren Wert unter dem Namen steht (Leistung, Ladestand) |
 | `power` | nur ohne `entity`: Speicherleistung, zeigt „lädt“ oder „entlädt“ neben `value`, der Ring zeigt den Ladestand; `invert_power: true` dreht das Vorzeichen |
@@ -133,6 +137,35 @@ Alles in Metern, vom Hausplan abgelesen. **x** läuft von links nach rechts, **y
 | `navigation_path` | Ziel beim Antippen |
 | `summary` | `false` nimmt die Nadel aus der Übersicht im Kopf |
 | `label` | eigene, kürzere Beschriftung im Plan (die Liste „Alles steuern“ nutzt `name`), `false` blendet sie aus |
+
+## Eigene Bilder
+
+Statt des gezeichneten Hauses kann je Geschoss ein gerendertes Bild unter den Nadeln liegen, z. B. aus Blender. Es wechselt mit der Tageszeit und mit der Jahreszeit. Meldet die Wetter-Entität Schnee, erscheint das Schneebild.
+
+```yaml
+floors:
+  - name: EG
+    size: [9, 11]
+    picture:
+      box: [-7, -8, 14, 16]
+      day: /local/haus/eg-tag.webp
+      evening: /local/haus/eg-abend.webp
+      night: /local/haus/eg-nacht.webp
+      seasons:
+        autumn: {day: /local/haus/eg-herbst-tag.webp}
+        winter: {day: /local/haus/eg-winter-tag.webp}
+        snow: {day: /local/haus/eg-schnee-tag.webp}
+    markers:
+      - {entity: light.wohnzimmer, name: Licht Wohnen, pos: [4.2, 3.6], light_picture: /local/haus/eg-licht-wohnen.webp}
+```
+
+- Die Bilder gehören nach `/config/www/…` in Home Assistant und sind dann unter `/local/…` erreichbar. Achtung: Was dort liegt, ist ohne Anmeldung abrufbar, wenn jemand die Adresse kennt.
+- **box** ist die Lage des Bildes `[x, y, Breite, Höhe]` in Metern der Projektion, mit der Hausmitte bei 0/0. Die Kamera muss parallel (orthografisch) blicken und dieselbe Drehung und Neigung haben wie `view.rotate` und `view.tilt`. In Blender ist das eine Kamera mit der Drehung (`tilt`, 0, `rotate`), wenn y im Modell nach hinten zeigt. Im OG liegt der Fußboden des OG auf Höhe 0.
+- **day**, **evening** (Sonne nach Mittag unter 6 Grad), **night** (wie die Nachtansicht): Fehlt ein Bild, nimmt die Karte das nächstbeste.
+- **seasons** kennt `spring` (ab März), `summer`, `autumn`, `winter` und `snow`.
+- **light_picture** ist dasselbe Bild nur mit dem Licht dieser Lampe, alles andere schwarz. Die Karte blendet es dazu, wenn die Lampe an ist, passend zur Helligkeit. Das Nachtbild sollte deshalb ohne Lampen gerendert sein.
+- **fade** (Standard `0.08`) ist die Breite des weichen Randes.
+- Lädt ein Bild nicht, bleibt das gezeichnete Haus sichtbar.
 
 ## Entwicklung
 

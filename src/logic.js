@@ -87,7 +87,87 @@ export function normalizeFloor(fl, i) {
     rooms: list('rooms'),
     labels: list('labels'),
     markers,
+    picture: normalizePicture(fl.picture, `floors[${i}].picture`),
   };
+}
+
+/**
+ * Bild statt gezeichnetem Haus: { box: [x, y, Breite, Höhe], day, evening, night, fade, seasons }.
+ * `seasons` kann für spring, summer, autumn, winter und snow eigene Bilder nennen.
+ * `box` ist die Lage des Bildes in Metern der Projektion (Hausmitte = 0/0), damit die Nadeln passen.
+ */
+export function normalizePicture(p, name = 'picture') {
+  if (!p) return null;
+  if (typeof p !== 'object') throw new Error(`ha-eg-card: "${name}" braucht box und day`);
+  const box = Array.isArray(p.box) ? p.box.map(Number) : [];
+  if (box.length !== 4 || !box.every(Number.isFinite) || !(box[2] > 0) || !(box[3] > 0)) throw new Error(`ha-eg-card: "${name}.box" braucht vier Zahlen [x, y, Breite, Höhe]`);
+  const times = (o) => ({ day: (o && o.day) || null, evening: (o && o.evening) || null, night: (o && o.night) || null });
+  const any = (o) => Boolean(o.day || o.evening || o.night);
+  const seasons = {};
+  for (const [k, v] of Object.entries(p.seasons || {})) {
+    if (!SEASONS.includes(k)) throw new Error(`ha-eg-card: "${name}.seasons.${k}" kennt nur ${SEASONS.join(', ')}`);
+    if (any(times(v))) seasons[k] = times(v);
+  }
+  const base = times(p);
+  if (!any(base) && !Object.keys(seasons).length) throw new Error(`ha-eg-card: "${name}" braucht mindestens ein Bild (day, evening oder night)`);
+  return { box, ...base, seasons, fade: Math.min(0.4, Math.max(0, num(p.fade, 0.08))) };
+}
+
+const SEASONS = ['spring', 'summer', 'autumn', 'winter', 'snow'];
+
+/** Jahreszeit nach Monaten (Frühling ab März). */
+export const seasonOf = (now) => ['winter', 'spring', 'summer', 'autumn'][Math.floor(((new Date(now).getMonth() + 1) % 12) / 3)];
+
+/**
+ * Liegt Schnee? Mit `cfg.entity` entscheidet diese (an oder Wert über 0). Sonst zählt das Wetter: bei „snowy“ sofort,
+ * danach noch `cfg.hours` Stunden (Standard 12), solange es höchstens 3 Grad sind. `last` = Zeitpunkt des letzten Schneefalls.
+ */
+export function snowState(cfg, weather, states, now, last) {
+  if (cfg === false) return { snow: false, falling: false };
+  const own = cfg && cfg.entity ? states[cfg.entity] : null;
+  if (cfg && cfg.entity) return { snow: Boolean(own && (own.state === 'on' || Number(own.state) > 0)), falling: false };
+  const w = weather ? states[weather] : null;
+  if (!w) return { snow: false, falling: false };
+  if (['snowy', 'snowy-rainy'].includes(w.state)) return { snow: true, falling: true };
+  const age = new Date(now).getTime() - Number(last || 0);
+  const t = w.attributes ? w.attributes.temperature : null;
+  const cold = t === null || t === undefined || Number(t) <= 3;
+  return { snow: Boolean(last) && age >= 0 && age < num(cfg && cfg.hours, 12) * 3600000 && cold, falling: false };
+}
+
+/** Tageszeit fürs Bild: day | evening | night. Der Abend beginnt, wenn die Sonne nach Mittag unter 6 Grad steht. */
+export const pictureTime = (sun, night) => (night ? 'night' : sun && sun.elevation < 6 && sun.azimuth > 180 ? 'evening' : 'day');
+
+/** Adresse des passenden Bildes. Fehlt eines, kommt das nächstbeste: Schnee → Winter → ohne Jahreszeit → irgendeines. */
+export function pictureUrl(pic, season, time) {
+  const order = { night: ['night', 'evening', 'day'], evening: ['evening', 'day', 'night'], day: ['day', 'evening', 'night'] }[time];
+  const sets = [pic.seasons[season], season === 'snow' ? pic.seasons.winter : null, pic, ...Object.values(pic.seasons)];
+  for (const set of sets) {
+    const k = set && order.find((x) => set[x]);
+    if (k) return set[k];
+  }
+  return null;
+}
+
+/** Deckkraft der Lichtebene einer Lampe: folgt der Helligkeit, am Tag nur schwach. */
+export function lampOpacity(st, time) {
+  if (!st || st.state !== 'on') return 0;
+  const b = Number(st.attributes && st.attributes.brightness);
+  const level = Number.isFinite(b) && b > 0 ? Math.sqrt(Math.min(1, b / 255)) : 1;
+  return Math.round(level * { night: 1, evening: 0.8, day: 0.4 }[time] * 100) / 100;
+}
+
+/** Bildebene eines Geschosses (liegt als eigenes SVG hinter den Nadeln). Bilder ohne Adresse, die setzt die Karte bei Bedarf. */
+export function pictureSvg(fl, fi) {
+  const p = fl.picture;
+  const [x, y, w, h] = p.box;
+  const at = `x="${f(x)}" y="${f(y)}" width="${f(w)}" height="${f(h)}"`;
+  const e = p.fade;
+  const stops = `<stop offset="0" stop-color="#000"/><stop offset="${e}" stop-color="#fff"/><stop offset="${1 - e}" stop-color="#fff"/><stop offset="1" stop-color="#000"/>`;
+  const img = (attr) => `<image ${at} preserveAspectRatio="none" ${attr}/>`;
+  return `<defs><linearGradient id="mx${fi}">${stops}</linearGradient><linearGradient id="my${fi}" x2="0" y2="1">${stops}</linearGradient>
+    <mask id="ma${fi}" maskUnits="userSpaceOnUse" ${at}><rect ${at} fill="url(#mx${fi})"/></mask><mask id="mb${fi}" maskUnits="userSpaceOnUse" ${at}><rect ${at} fill="url(#my${fi})"/></mask></defs>
+    <g mask="url(#ma${fi})"><g mask="url(#mb${fi})" class="pics">${img('class="ph on"')}${img('class="ph"')}${fl.markers.map((m, mi) => (m.light_picture ? img(`class="lp" data-lamp="${mi}"`) : '')).join('')}</g></g>`;
 }
 
 /**
