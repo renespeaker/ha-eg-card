@@ -28,6 +28,12 @@ import {
   sunWindowsSvg,
   sunSvg,
   sunTile,
+  pictureTime,
+  pictureUrl,
+  seasonOf,
+  snowState,
+  pictureSvg,
+  lampOpacity,
 } from '../src/logic.js';
 import { CONFIG, demoStates } from './musterhaus.mjs';
 
@@ -355,4 +361,51 @@ test('Offene Garage', () => {
   assert.match(floorLayers(offen.floors[0], offen.view).under, /gd-paving/);
   const falsch = g({ open: 'vorn' });
   assert.throws(() => floorLayers(falsch.floors[0], falsch.view), /ground\.open/);
+});
+
+test('Bilder je Tageszeit und Lichtebenen', () => {
+  const mit = (picture, markers = []) => normalizeConfig({ floors: [{ size: [8, 10], picture, markers }] }).floors[0];
+  assert.equal(mit(undefined).picture, null);
+  assert.throws(() => mit({ day: '/local/a.webp' }), /picture\.box/);
+  assert.throws(() => mit({ box: [0, 0, 5, 5] }), /mindestens ein Bild/);
+  const fl = mit({ box: [-6, -8, 12, 16], day: 'd', evening: 'e', night: 'n' }, [{ entity: 'light.a', pos: [1, 1], light_picture: 'l' }, { entity: 'light.b', pos: [2, 2] }]);
+  assert.equal(pictureTime({ elevation: 20, azimuth: 250 }, false), 'day');
+  assert.equal(pictureTime({ elevation: 4, azimuth: 230 }, false), 'evening');
+  assert.equal(pictureTime({ elevation: 4, azimuth: 130 }, false), 'day', 'morgens kein Abendbild');
+  assert.equal(pictureTime({ elevation: -10, azimuth: 290 }, true), 'night');
+  assert.equal(pictureTime(null, false), 'day');
+  assert.equal(pictureUrl(fl.picture, 'autumn', 'evening'), 'e');
+  assert.equal(pictureUrl(mit({ box: [0, 0, 5, 5], day: 'd' }).picture, 'snow', 'night'), 'd', 'Ersatz, wenn das Nachtbild fehlt');
+  const j = mit({ box: [0, 0, 5, 5], day: 'd', seasons: { winter: { day: 'w', night: 'wn' }, autumn: { day: 'h' } } }).picture;
+  assert.equal(pictureUrl(j, 'snow', 'night'), 'wn', 'ohne Schneebild gilt der Winter');
+  assert.equal(pictureUrl(j, 'autumn', 'day'), 'h');
+  assert.equal(pictureUrl(j, 'spring', 'night'), 'd');
+  assert.throws(() => mit({ box: [0, 0, 5, 5], seasons: { herbst: { day: 'h' } } }), /seasons\.herbst/);
+  const svg = pictureSvg(fl, 0);
+  assert.equal((svg.match(/class="ph/g) || []).length, 2);
+  assert.equal((svg.match(/class="lp"/g) || []).length, 1);
+  assert.equal(lampOpacity({ state: 'off' }, 'night'), 0);
+  assert.equal(lampOpacity(undefined, 'night'), 0);
+  assert.equal(lampOpacity({ state: 'on', attributes: {} }, 'night'), 1);
+  assert.equal(lampOpacity({ state: 'on', attributes: { brightness: 64 } }, 'night'), 0.5);
+  assert.equal(lampOpacity({ state: 'on', attributes: {} }, 'day'), 0.4);
+});
+
+test('Jahreszeit und Schnee', () => {
+  const am = (d) => new Date(`2026-${d}T12:00:00`);
+  assert.deepEqual(['01-10', '03-01', '05-31', '06-01', '09-01', '11-30', '12-01'].map((d) => seasonOf(am(d))), ['winter', 'spring', 'spring', 'summer', 'autumn', 'autumn', 'winter']);
+  const n = am('01-10');
+  const vor = (h) => n.getTime() - h * 3600000;
+  const w = (state, temperature) => ({ 'weather.x': { state, attributes: { temperature } } });
+  const s = (cfg, states, last) => snowState(cfg, 'weather.x', states, n, last);
+  assert.deepEqual(s(undefined, w('snowy', 0), 0), { snow: true, falling: true });
+  assert.equal(s(undefined, w('cloudy', 1), vor(5)).snow, true, 'bleibt liegen');
+  assert.equal(s(undefined, w('cloudy', 6), vor(5)).snow, false, 'taut');
+  assert.equal(s(undefined, w('cloudy', 1), vor(13)).snow, false);
+  assert.equal(s({ hours: 24 }, w('cloudy', 1), vor(13)).snow, true);
+  assert.equal(s(undefined, w('cloudy', 1), 0).snow, false);
+  assert.equal(s(false, w('snowy', 0), 0).snow, false);
+  assert.equal(s({ entity: 'sensor.s' }, { ...w('snowy', 0), 'sensor.s': { state: '0' } }, 0).snow, false, 'eigene Entität entscheidet');
+  assert.equal(s({ entity: 'sensor.s' }, { 'sensor.s': { state: '4' } }, 0).snow, true);
+  assert.equal(s(undefined, {}, vor(1)).snow, false);
 });

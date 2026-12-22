@@ -89,7 +89,87 @@ function normalizeFloor(fl, i) {
     rooms: list('rooms'),
     labels: list('labels'),
     markers,
+    picture: normalizePicture(fl.picture, `floors[${i}].picture`),
   };
+}
+
+/**
+ * Bild statt gezeichnetem Haus: { box: [x, y, Breite, Höhe], day, evening, night, fade, seasons }.
+ * `seasons` kann für spring, summer, autumn, winter und snow eigene Bilder nennen.
+ * `box` ist die Lage des Bildes in Metern der Projektion (Hausmitte = 0/0), damit die Nadeln passen.
+ */
+function normalizePicture(p, name = 'picture') {
+  if (!p) return null;
+  if (typeof p !== 'object') throw new Error(`ha-eg-card: "${name}" braucht box und day`);
+  const box = Array.isArray(p.box) ? p.box.map(Number) : [];
+  if (box.length !== 4 || !box.every(Number.isFinite) || !(box[2] > 0) || !(box[3] > 0)) throw new Error(`ha-eg-card: "${name}.box" braucht vier Zahlen [x, y, Breite, Höhe]`);
+  const times = (o) => ({ day: (o && o.day) || null, evening: (o && o.evening) || null, night: (o && o.night) || null });
+  const any = (o) => Boolean(o.day || o.evening || o.night);
+  const seasons = {};
+  for (const [k, v] of Object.entries(p.seasons || {})) {
+    if (!SEASONS.includes(k)) throw new Error(`ha-eg-card: "${name}.seasons.${k}" kennt nur ${SEASONS.join(', ')}`);
+    if (any(times(v))) seasons[k] = times(v);
+  }
+  const base = times(p);
+  if (!any(base) && !Object.keys(seasons).length) throw new Error(`ha-eg-card: "${name}" braucht mindestens ein Bild (day, evening oder night)`);
+  return { box, ...base, seasons, fade: Math.min(0.4, Math.max(0, num(p.fade, 0.08))) };
+}
+
+const SEASONS = ['spring', 'summer', 'autumn', 'winter', 'snow'];
+
+/** Jahreszeit nach Monaten (Frühling ab März). */
+const seasonOf = (now) => ['winter', 'spring', 'summer', 'autumn'][Math.floor(((new Date(now).getMonth() + 1) % 12) / 3)];
+
+/**
+ * Liegt Schnee? Mit `cfg.entity` entscheidet diese (an oder Wert über 0). Sonst zählt das Wetter: bei „snowy“ sofort,
+ * danach noch `cfg.hours` Stunden (Standard 12), solange es höchstens 3 Grad sind. `last` = Zeitpunkt des letzten Schneefalls.
+ */
+function snowState(cfg, weather, states, now, last) {
+  if (cfg === false) return { snow: false, falling: false };
+  const own = cfg && cfg.entity ? states[cfg.entity] : null;
+  if (cfg && cfg.entity) return { snow: Boolean(own && (own.state === 'on' || Number(own.state) > 0)), falling: false };
+  const w = weather ? states[weather] : null;
+  if (!w) return { snow: false, falling: false };
+  if (['snowy', 'snowy-rainy'].includes(w.state)) return { snow: true, falling: true };
+  const age = new Date(now).getTime() - Number(last || 0);
+  const t = w.attributes ? w.attributes.temperature : null;
+  const cold = t === null || t === undefined || Number(t) <= 3;
+  return { snow: Boolean(last) && age >= 0 && age < num(cfg && cfg.hours, 12) * 3600000 && cold, falling: false };
+}
+
+/** Tageszeit fürs Bild: day | evening | night. Der Abend beginnt, wenn die Sonne nach Mittag unter 6 Grad steht. */
+const pictureTime = (sun, night) => (night ? 'night' : sun && sun.elevation < 6 && sun.azimuth > 180 ? 'evening' : 'day');
+
+/** Adresse des passenden Bildes. Fehlt eines, kommt das nächstbeste: Schnee → Winter → ohne Jahreszeit → irgendeines. */
+function pictureUrl(pic, season, time) {
+  const order = { night: ['night', 'evening', 'day'], evening: ['evening', 'day', 'night'], day: ['day', 'evening', 'night'] }[time];
+  const sets = [pic.seasons[season], season === 'snow' ? pic.seasons.winter : null, pic, ...Object.values(pic.seasons)];
+  for (const set of sets) {
+    const k = set && order.find((x) => set[x]);
+    if (k) return set[k];
+  }
+  return null;
+}
+
+/** Deckkraft der Lichtebene einer Lampe: folgt der Helligkeit, am Tag nur schwach. */
+function lampOpacity(st, time) {
+  if (!st || st.state !== 'on') return 0;
+  const b = Number(st.attributes && st.attributes.brightness);
+  const level = Number.isFinite(b) && b > 0 ? Math.sqrt(Math.min(1, b / 255)) : 1;
+  return Math.round(level * { night: 1, evening: 0.8, day: 0.4 }[time] * 100) / 100;
+}
+
+/** Bildebene eines Geschosses (liegt als eigenes SVG hinter den Nadeln). Bilder ohne Adresse, die setzt die Karte bei Bedarf. */
+function pictureSvg(fl, fi) {
+  const p = fl.picture;
+  const [x, y, w, h] = p.box;
+  const at = `x="${f(x)}" y="${f(y)}" width="${f(w)}" height="${f(h)}"`;
+  const e = p.fade;
+  const stops = `<stop offset="0" stop-color="#000"/><stop offset="${e}" stop-color="#fff"/><stop offset="${1 - e}" stop-color="#fff"/><stop offset="1" stop-color="#000"/>`;
+  const img = (attr) => `<image ${at} preserveAspectRatio="none" ${attr}/>`;
+  return `<defs><linearGradient id="mx${fi}">${stops}</linearGradient><linearGradient id="my${fi}" x2="0" y2="1">${stops}</linearGradient>
+    <mask id="ma${fi}" maskUnits="userSpaceOnUse" ${at}><rect ${at} fill="url(#mx${fi})"/></mask><mask id="mb${fi}" maskUnits="userSpaceOnUse" ${at}><rect ${at} fill="url(#my${fi})"/></mask></defs>
+    <g mask="url(#ma${fi})"><g mask="url(#mb${fi})" class="pics">${img('class="ph on"')}${img('class="ph"')}${fl.markers.map((m, mi) => (m.light_picture ? img(`class="lp" data-lamp="${mi}"`) : '')).join('')}</g></g>`;
 }
 
 /**
@@ -999,7 +1079,7 @@ function overview(floors, states, now, opts = {}) {
 }
 
 
-const VERSION = '0.2.0';
+const VERSION = '0.3.0';
 const DESIGN_W = 1280;
 const DESIGN_H = 1024;
 
@@ -1110,7 +1190,18 @@ button{font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:tra
 .tabs{display:flex;gap:5px}
 button.tab{height:28px;padding:0 11px;border-radius:999px;border:1.5px solid var(--border);background:transparent;font-size:12px;font-weight:600;color:var(--text);white-space:nowrap}
 button.tab.on{background:var(--text);color:var(--card);border-color:var(--text)}
-.plan{flex:1;min-height:0;width:100%;display:block;user-select:none;-webkit-user-select:none;touch-action:manipulation}
+.pw{flex:1;min-height:0;width:100%;position:relative}
+.pw>svg{position:absolute;inset:0;width:100%;height:100%}
+/* Bilder liegen in einem eigenen SVG hinter den Nadeln, damit deren Pulsieren sie nicht neu zeichnet */
+.pic{pointer-events:none;opacity:0;transition:opacity .6s;will-change:transform}
+.pic .pics{isolation:isolate}
+.pic .ph,.pic .lp{opacity:0;transition:opacity 1.2s}.pic .ph.on{opacity:1}
+.pic .lp{mix-blend-mode:screen}
+.pw.photo .pic{opacity:1}
+.pw.photo .drawn,.pw.photo .sunw,.pw.photo .sunw0{display:none}
+.pw.photo .rms{fill:var(--text)}
+.pw.photo .plan text{stroke-width:.09px}
+.plan{display:block;user-select:none;-webkit-user-select:none;touch-action:manipulation}
 .plan text{paint-order:stroke;stroke:var(--card);stroke-width:.07px;stroke-linejoin:round;font-family:Inter,Roboto,system-ui,sans-serif}
 .sh{fill:var(--sh)}.fl{fill:var(--fl)}.hole{fill:var(--hole)}.stl{fill:none;stroke:var(--wf);stroke-width:.015}
 .wt{fill:var(--wt)}.wf{fill:var(--wf)}.ws{fill:var(--ws)}
@@ -1272,8 +1363,9 @@ class HaEgCard extends HTMLElement {
     this._hasStrip = Boolean(c.energy || c.sun);
     this._pr = floors.map((fl) => projection(fl.w, fl.d, c.view));
     const layers = floors.map((fl) => floorLayers(fl, c.view));
-    const plan = (i) => `<svg class="plan" data-floor="${i}" viewBox="${this._vb.join(' ')}" preserveAspectRatio="xMidYMid meet">
-        <g>${layers[i].under}</g><g data-fx="${i}"></g><g>${layers[i].scene}</g><g data-sun="${i}"></g><g>${layers[i].labels}</g><g data-pins="${i}"></g></svg>`;
+    const pic = (i) => (floors[i].picture ? `<svg class="pic" viewBox="${this._vb.join(' ')}" preserveAspectRatio="xMidYMid meet" aria-hidden="true">${pictureSvg(floors[i], i)}</svg>` : '');
+    const plan = (i) => `<div class="pw" data-floor="${i}">${pic(i)}<svg class="plan" data-floor="${i}" viewBox="${this._vb.join(' ')}" preserveAspectRatio="xMidYMid meet">
+        <g class="drawn">${layers[i].under}</g><g data-fx="${i}"></g><g class="drawn">${layers[i].scene}</g><g data-sun="${i}"></g><g>${layers[i].labels}</g><g data-pins="${i}"></g></svg></div>`;
     const tabs = floors.map((fl, i) => `<button class="tab${i ? '' : ' on'}" data-tab="${i}">${esc(fl.name)}</button>`).join('');
     const cards = side
       ? floors.map((fl, i) => `<div class="card fcard"><div class="hd"><h2>${esc(fl.title)}</h2><span class="r" data-fsum="${i}"></span></div>${plan(i)}</div>`).join('')
@@ -1295,6 +1387,15 @@ class HaEgCard extends HTMLElement {
     this._el = { stage: $('.stage'), head: $('#head'), badge: $('#badge'), ttl: $('#ttl'), sub: $('#sub'), pills: $('#pills'), strip: $('#strip'), over: $('#over') };
     this._plans = [...this.shadowRoot.querySelectorAll('svg.plan')];
     this._side = side;
+    this.shadowRoot.querySelectorAll('.pic image').forEach((im) => {
+      im.addEventListener('load', () => {
+        im.dataset.ok = im.getAttribute('href');
+        this._queue();
+      });
+      im.addEventListener('error', () => {
+        console.warn('ha-eg-card: Bild nicht gefunden:', im.getAttribute('href'));
+      });
+    });
     if (!side) this._showFloor(0);
 
     // Welche Entitäten verändern das Bild?
@@ -1305,6 +1406,7 @@ class HaEgCard extends HTMLElement {
     if (c.energy) for (const k of ['solar', 'soc', 'battery', 'house', 'grid_import', 'grid_export']) if (c.energy[k]) ids.add(c.energy[k]);
     if (c.sun) ids.add(c.sun.entity || 'sun.sun');
     if (c.sun && c.sun.weather) ids.add(c.sun.weather);
+    if (c.snow && c.snow.entity) ids.add(c.snow.entity);
     this._watch = [...ids];
 
     this._wirePins();
@@ -1362,10 +1464,61 @@ class HaEgCard extends HTMLElement {
 
   _showFloor(i) {
     this._floor = i;
-    this._plans.forEach((p) => {
+    this._plans.map((p) => p.parentNode).forEach((p) => {
       p.style.display = Number(p.dataset.floor) === i ? '' : 'none';
     });
     this.shadowRoot.querySelectorAll('[data-tab]').forEach((b) => b.classList.toggle('on', Number(b.dataset.tab) === i));
+  }
+
+  /** Jahreszeit fürs Bild. Merkt sich im Browser, wann es zuletzt geschneit hat, damit der Schnee liegen bleibt. */
+  _season(now) {
+    const c = this._config;
+    if (c.season && c.season !== 'auto') return c.season;
+    const key = 'ha-eg-card-schnee';
+    let last = 0;
+    try {
+      last = Number(localStorage.getItem(key)) || 0;
+    } catch (e) { /* ohne Speicher zählt nur das aktuelle Wetter */ }
+    const s = snowState(c.snow, c.sun && c.sun.weather, this._hass.states, now, last);
+    if (s.falling) {
+      try {
+        localStorage.setItem(key, String(now.getTime()));
+      } catch (e) { /* siehe oben */ }
+    }
+    return s.snow ? 'snow' : seasonOf(now);
+  }
+
+  /** Bild und Lichtebenen eines Geschosses. Lädt nur, was gerade gebraucht wird. Liefert true, wenn ein Bild steht. */
+  _picture(fi, season, time) {
+    const fl = this._config.floors[fi];
+    if (!fl.picture) return false;
+    const wrap = this._plans[fi].parentNode;
+    const ok = (im, url) => im.dataset.ok === url;
+    const load = (im, url) => {
+      if (im.getAttribute('href') !== url) im.setAttribute('href', url);
+      return ok(im, url);
+    };
+    // Zwei Bilder übereinander: Das neue lädt verdeckt und wird erst dann übergeblendet.
+    // Bis dahin (oder bei falscher Adresse) bleibt das alte bzw. das gezeichnete Haus stehen.
+    const [low, top] = wrap.querySelectorAll('.ph');
+    const url = pictureUrl(fl.picture, season, time);
+    const shown = top.classList.contains('on') ? top : low;
+    if (!ok(shown, url)) {
+      const next = shown === low ? top : low;
+      const first = !wrap.classList.contains('photo');
+      if (load(first ? low : next, url)) {
+        top.classList.toggle('on', !first && next === top);
+        wrap.classList.add('photo');
+      }
+    } else wrap.classList.add('photo');
+    fl.markers.forEach((m, mi) => {
+      if (!m.light_picture) return;
+      const o = lampOpacity(this._hass.states[m.entity], time);
+      const lp = wrap.querySelector(`[data-lamp="${mi}"]`);
+      if (o && !load(lp, m.light_picture)) return;
+      lp.style.opacity = o;
+    });
+    return wrap.classList.contains('photo');
   }
 
   // ---------- Antippen und Halten ----------
@@ -1685,8 +1838,11 @@ class HaEgCard extends HTMLElement {
       e.strip.innerHTML = tiles.map((t) => `<div class="et${t.on ? ' on' : ''}${link && t.key !== 'sun' ? ' link' : ''}" data-k="${t.key}">${svg(ic[t.key])}<div><b><i>${esc(t.name)}</i>${esc(t.value)}</b><span>${esc(t.sub)}</span></div></div>`).join('');
     }
 
+    const season = this._season(now);
+    const time = pictureTime(sun, night);
     c.floors.forEach((fl, fi) => {
       const pr = this._pr[fi];
+      const photo = this._picture(fi, season, time);
       const fx = [];
       const pins = [];
       let lights = 0;
@@ -1695,7 +1851,7 @@ class HaEgCard extends HTMLElement {
       fl.markers.forEach((m, mi) => {
         const s = st[mi];
         if (s.type === 'light' && s.active) lights++;
-        if (m.glow && s.active && s.type === 'light') fx.push(glowSvg(m, pr, `g${fi}-${mi}`));
+        if (m.glow && !(photo && m.light_picture) && s.active && s.type === 'light') fx.push(glowSvg(m, pr, `g${fi}-${mi}`));
         if (m.cone && (s.active || m.cone.always)) fx.push(coneSvg(m, pr, s.active ? '' : 'idle'));
         pins.push(pinSvg(m, s, pr, c.view, `${fi}-${mi}`, lay[mi]));
       });
