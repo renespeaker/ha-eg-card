@@ -77,6 +77,7 @@ export function normalizeFloor(fl, i) {
     w,
     d,
     t,
+    level: num(fl.level, 0),
     openings: list('openings'),
     walls: list('walls'),
     furniture: list('furniture'),
@@ -218,8 +219,9 @@ export function normalizeConfig(config) {
 /**
  * Schräge Puppenhaus-Ansicht: Grundriss um `rotate` Grad um die Hausmitte drehen und um `tilt` Grad kippen.
  * Plan-Koordinaten in Metern: x nach rechts, y nach vorn (zum Betrachter), z nach oben.
+ * `level` ist die Höhe des Fußbodens über dem Boden des Bildes (z. B. 2.9 fürs Obergeschoss).
  */
-export function projection(w, d, view = DEFAULT_VIEW) {
+export function projection(w, d, view = DEFAULT_VIEW, level = 0) {
   const rot = (num(view.rotate, -15) * Math.PI) / 180;
   const tilt = (num(view.tilt, 42) * Math.PI) / 180;
   const cr = Math.cos(rot);
@@ -235,7 +237,7 @@ export function projection(w, d, view = DEFAULT_VIEW) {
   };
   const P = (x, y, z = 0) => {
     const [a, b] = R(x, y);
-    return [a, b * ct - z * st];
+    return [a, b * ct - (z + level) * st];
   };
   /** Zeigt eine Fläche mit dieser Außennormale (im Plan) zum Betrachter? */
   const facing = (nx, ny) => nx * sr + ny * cr > 1e-9;
@@ -480,14 +482,20 @@ function extentPoints(fl, pr, view) {
   return out;
 }
 
-/** Gemeinsamer Bildausschnitt für alle Geschosse, damit beide gleich groß erscheinen. */
+/** Gemeinsamer Bildausschnitt für alle Geschosse, damit beide gleich groß erscheinen. Haben alle ein Bild, gilt dessen Lage. */
 export function viewBox(floors, view = DEFAULT_VIEW, margin = 0.25) {
+  if (floors.length && floors.every((fl) => fl.picture)) {
+    const b = floors.map((fl) => fl.picture.box);
+    const x = Math.min(...b.map((q) => q[0]));
+    const y = Math.min(...b.map((q) => q[1]));
+    return [x, y, Math.max(...b.map((q) => q[0] + q[2])) - x, Math.max(...b.map((q) => q[1] + q[3])) - y].map((v) => Number(f(v)));
+  }
   let x0 = Infinity;
   let y0 = Infinity;
   let x1 = -Infinity;
   let y1 = -Infinity;
   for (const fl of floors) {
-    const pr = projection(fl.w, fl.d, view);
+    const pr = projection(fl.w, fl.d, view, fl.level);
     for (const [x, y] of extentPoints(fl, pr, view)) {
       x0 = Math.min(x0, x);
       y0 = Math.min(y0, y);
@@ -506,7 +514,7 @@ export function viewBox(floors, view = DEFAULT_VIEW, margin = 0.25) {
 export function floorLayers(fl, view = DEFAULT_VIEW) {
   const H = num(view.wall_height, 0.8);
   const s = num(view.text, 1);
-  const pr = projection(fl.w, fl.d, view);
+  const pr = projection(fl.w, fl.d, view, fl.level);
   const { P } = pr;
   const { w, d, t } = fl;
   const under = [];

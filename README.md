@@ -111,6 +111,7 @@ Alles in Metern, vom Hausplan abgelesen. **x** läuft von links nach rechts, **y
 | `rooms` | Raumnamen: `name`, `pos`, `small` |
 | `labels` | weitere Beschriftungen: `text`, `pos` |
 | `ground` | Außenbereich, leicht angedeutet: Flächen mit `from`/`to` oder `poly` und `kind` (`lawn` Rasen, `bed` Beet, `paving` Pflaster, `terrace` Terrasse, `street` Straße). Mit `height` wird daraus ein flacher Block (Garage, Gartenhaus), mit `open` (`front`, `back`, `left`, `right`) eine Garage ohne Dach, die an dieser Seite offen ist. Zählt nicht zur Bildgröße, der Plan bleibt so groß wie ohne. |
+| `level` | Höhe des Fußbodens über dem Boden des Bildes in Metern, z. B. `2.9` fürs Obergeschoss, damit das Grundstück auf allen Bildern an derselben Stelle liegt |
 | `picture` | Bild statt des gezeichneten Hauses, siehe [Eigene Bilder](#eigene-bilder) |
 | `markers` | Nadeln, siehe unten |
 
@@ -160,7 +161,8 @@ floors:
 ```
 
 - Die Bilder gehören nach `/config/www/…` in Home Assistant und sind dann unter `/local/…` erreichbar. Achtung: Was dort liegt, ist ohne Anmeldung abrufbar, wenn jemand die Adresse kennt.
-- **box** ist die Lage des Bildes `[x, y, Breite, Höhe]` in Metern der Projektion, mit der Hausmitte bei 0/0. Die Kamera muss parallel (orthografisch) blicken und dieselbe Drehung und Neigung haben wie `view.rotate` und `view.tilt`. In Blender ist das eine Kamera mit der Drehung (`tilt`, 0, `rotate`), wenn y im Modell nach hinten zeigt. Im OG liegt der Fußboden des OG auf Höhe 0.
+- **box** ist die Lage des Bildes `[x, y, Breite, Höhe]` in Metern der Projektion, mit der Hausmitte bei 0/0. Die Kamera muss parallel (orthografisch) blicken und dieselbe Drehung und Neigung haben wie `view.rotate` und `view.tilt`. In Blender ist das eine Kamera mit der Drehung (`tilt`, 0, `rotate`), wenn y im Modell nach hinten zeigt. Der Fußboden jedes Geschosses liegt auf Höhe `level` (Vorgabe 0).
+- Haben alle Geschosse ein Bild, zeigt die Karte genau den Bereich der Bilder.
 - **day**, **evening** (Sonne nach Mittag unter 6 Grad), **night** (wie die Nachtansicht): Fehlt ein Bild, nimmt die Karte das nächstbeste.
 - **seasons** kennt `spring` (ab März), `summer`, `autumn`, `winter` und `snow`.
 - **light_picture** ist dasselbe Bild nur mit dem Licht dieser Lampe, alles andere schwarz. Die Karte blendet es dazu, wenn die Lampe an ist, passend zur Helligkeit. Das Nachtbild sollte deshalb ohne Lampen gerendert sein.

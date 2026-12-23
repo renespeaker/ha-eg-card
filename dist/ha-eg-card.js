@@ -79,6 +79,7 @@ function normalizeFloor(fl, i) {
     w,
     d,
     t,
+    level: num(fl.level, 0),
     openings: list('openings'),
     walls: list('walls'),
     furniture: list('furniture'),
@@ -220,8 +221,9 @@ function normalizeConfig(config) {
 /**
  * Schräge Puppenhaus-Ansicht: Grundriss um `rotate` Grad um die Hausmitte drehen und um `tilt` Grad kippen.
  * Plan-Koordinaten in Metern: x nach rechts, y nach vorn (zum Betrachter), z nach oben.
+ * `level` ist die Höhe des Fußbodens über dem Boden des Bildes (z. B. 2.9 fürs Obergeschoss).
  */
-function projection(w, d, view = DEFAULT_VIEW) {
+function projection(w, d, view = DEFAULT_VIEW, level = 0) {
   const rot = (num(view.rotate, -15) * Math.PI) / 180;
   const tilt = (num(view.tilt, 42) * Math.PI) / 180;
   const cr = Math.cos(rot);
@@ -237,7 +239,7 @@ function projection(w, d, view = DEFAULT_VIEW) {
   };
   const P = (x, y, z = 0) => {
     const [a, b] = R(x, y);
-    return [a, b * ct - z * st];
+    return [a, b * ct - (z + level) * st];
   };
   /** Zeigt eine Fläche mit dieser Außennormale (im Plan) zum Betrachter? */
   const facing = (nx, ny) => nx * sr + ny * cr > 1e-9;
@@ -482,14 +484,20 @@ function extentPoints(fl, pr, view) {
   return out;
 }
 
-/** Gemeinsamer Bildausschnitt für alle Geschosse, damit beide gleich groß erscheinen. */
+/** Gemeinsamer Bildausschnitt für alle Geschosse, damit beide gleich groß erscheinen. Haben alle ein Bild, gilt dessen Lage. */
 function viewBox(floors, view = DEFAULT_VIEW, margin = 0.25) {
+  if (floors.length && floors.every((fl) => fl.picture)) {
+    const b = floors.map((fl) => fl.picture.box);
+    const x = Math.min(...b.map((q) => q[0]));
+    const y = Math.min(...b.map((q) => q[1]));
+    return [x, y, Math.max(...b.map((q) => q[0] + q[2])) - x, Math.max(...b.map((q) => q[1] + q[3])) - y].map((v) => Number(f(v)));
+  }
   let x0 = Infinity;
   let y0 = Infinity;
   let x1 = -Infinity;
   let y1 = -Infinity;
   for (const fl of floors) {
-    const pr = projection(fl.w, fl.d, view);
+    const pr = projection(fl.w, fl.d, view, fl.level);
     for (const [x, y] of extentPoints(fl, pr, view)) {
       x0 = Math.min(x0, x);
       y0 = Math.min(y0, y);
@@ -508,7 +516,7 @@ function viewBox(floors, view = DEFAULT_VIEW, margin = 0.25) {
 function floorLayers(fl, view = DEFAULT_VIEW) {
   const H = num(view.wall_height, 0.8);
   const s = num(view.text, 1);
-  const pr = projection(fl.w, fl.d, view);
+  const pr = projection(fl.w, fl.d, view, fl.level);
   const { P } = pr;
   const { w, d, t } = fl;
   const under = [];
@@ -1079,7 +1087,7 @@ function overview(floors, states, now, opts = {}) {
 }
 
 
-const VERSION = '0.3.0';
+const VERSION = '0.3.1';
 const DESIGN_W = 1280;
 const DESIGN_H = 1024;
 
@@ -1361,7 +1369,7 @@ class HaEgCard extends HTMLElement {
     this._floor = 0;
     this._vb = viewBox(floors, c.view);
     this._hasStrip = Boolean(c.energy || c.sun);
-    this._pr = floors.map((fl) => projection(fl.w, fl.d, c.view));
+    this._pr = floors.map((fl) => projection(fl.w, fl.d, c.view, fl.level));
     const layers = floors.map((fl) => floorLayers(fl, c.view));
     const pic = (i) => (floors[i].picture ? `<svg class="pic" viewBox="${this._vb.join(' ')}" preserveAspectRatio="xMidYMid meet" aria-hidden="true">${pictureSvg(floors[i], i)}</svg>` : '');
     const plan = (i) => `<div class="pw" data-floor="${i}">${pic(i)}<svg class="plan" data-floor="${i}" viewBox="${this._vb.join(' ')}" preserveAspectRatio="xMidYMid meet">

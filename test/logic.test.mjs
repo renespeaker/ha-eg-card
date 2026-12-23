@@ -363,6 +363,16 @@ test('Offene Garage', () => {
   assert.throws(() => floorLayers(falsch.floors[0], falsch.view), /ground\.open/);
 });
 
+test('Geschosshöhe und Bildausschnitt', () => {
+  const view = { rotate: 8, tilt: 50 };
+  const [a, b] = [projection(8, 10, view, 2.9).P(7, 9, 1), projection(8, 10, view).P(7, 9, 3.9)];
+  a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) < 1e-9));
+  const c = normalizeConfig({ view, floors: [{ size: [8, 10], picture: { box: [-6, -8, 12, 16], day: 'd' } }, { size: [8, 10], level: 2.9, picture: { box: [-5, -9, 12, 16], day: 'd' } }] });
+  assert.equal(c.floors[1].level, 2.9);
+  assert.equal(c.floors[0].level, 0);
+  assert.deepEqual(viewBox(c.floors, c.view), [-6, -9, 13, 17], 'mit Bildern zählt deren Lage');
+});
+
 test('Bilder je Tageszeit und Lichtebenen', () => {
   const mit = (picture, markers = []) => normalizeConfig({ floors: [{ size: [8, 10], picture, markers }] }).floors[0];
   assert.equal(mit(undefined).picture, null);

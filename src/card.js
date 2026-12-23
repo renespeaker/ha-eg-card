@@ -30,7 +30,7 @@ import {
   ICONS,
 } from './logic.js';
 
-const VERSION = '0.3.0';
+const VERSION = '0.3.1';
 const DESIGN_W = 1280;
 const DESIGN_H = 1024;
 
@@ -312,7 +312,7 @@ class HaEgCard extends HTMLElement {
     this._floor = 0;
     this._vb = viewBox(floors, c.view);
     this._hasStrip = Boolean(c.energy || c.sun);
-    this._pr = floors.map((fl) => projection(fl.w, fl.d, c.view));
+    this._pr = floors.map((fl) => projection(fl.w, fl.d, c.view, fl.level));
     const layers = floors.map((fl) => floorLayers(fl, c.view));
     const pic = (i) => (floors[i].picture ? `<svg class="pic" viewBox="${this._vb.join(' ')}" preserveAspectRatio="xMidYMid meet" aria-hidden="true">${pictureSvg(floors[i], i)}</svg>` : '');
     const plan = (i) => `<div class="pw" data-floor="${i}">${pic(i)}<svg class="plan" data-floor="${i}" viewBox="${this._vb.join(' ')}" preserveAspectRatio="xMidYMid meet">
