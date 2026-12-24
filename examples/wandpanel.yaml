@@ -25,6 +25,9 @@ cards:
     cover_groups:
       - {entity: cover.alle_rollos_eg, name: Alle Rollos EG}
       - {entity: cover.rollos_terrasse, name: Terrasse}
+    schedules:
+      - {name: Rollos auf, days: "Mo–Fr", automation: automation.rollos_auf, time: input_datetime.rollos_auf}
+      - {name: Rollos zu, days: täglich, automation: automation.rollos_zu, time: input_datetime.rollos_zu}
     actions:
       - {name: Rollos zu, icon: "mdi:window-shutter", service: cover.close_cover, entity: cover.alle_rollos_eg}
     floors:

@@ -28,6 +28,10 @@ export const CONFIG = {
     { entity: 'cover.alle_rollos_eg', name: 'Alle Rollos EG' },
     { entity: 'cover.rollos_terrasse', name: 'Terrasse' },
   ],
+  schedules: [
+    { name: 'Rollos auf', days: 'Mo–Fr', automation: 'automation.rollos_auf', time: 'input_datetime.rollos_auf' },
+    { name: 'Rollos zu', days: 'täglich', automation: 'automation.rollos_zu', time: 'input_datetime.rollos_zu' },
+  ],
   actions: [
     { name: 'Rollos zu', icon: 'mdi:window-shutter', service: 'cover.close_cover', entity: 'cover.alle_rollos_eg' },
   ],
@@ -141,6 +145,10 @@ export function demoStates(now, day = false) {
     s('binary_sensor.garage_bewegung', 'off', { device_class: 'motion' }, 60),
     s('light.wohnzimmer', 'on', { brightness: 178, color_mode: 'brightness' }),
     s('light.kueche', 'off'),
+    s('automation.rollos_auf', 'on'),
+    s('automation.rollos_zu', 'on'),
+    s('input_datetime.rollos_auf', '06:45:00', { has_time: true, has_date: false }),
+    s('input_datetime.rollos_zu', '22:30:00', { has_time: true, has_date: false }),
     s('switch.kochfeld', 'off'),
     s('switch.geschirrspueler', 'on'),
     s('sensor.geschirrspueler_betrieb', 'run'),
