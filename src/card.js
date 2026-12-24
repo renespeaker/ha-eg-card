@@ -30,7 +30,7 @@ import {
   ICONS,
 } from './logic.js';
 
-const VERSION = '0.3.1';
+const VERSION = '0.3.2';
 const DESIGN_W = 1280;
 const DESIGN_H = 1024;
 
@@ -341,10 +341,12 @@ class HaEgCard extends HTMLElement {
     this.shadowRoot.querySelectorAll('.pic image').forEach((im) => {
       im.addEventListener('load', () => {
         im.dataset.ok = im.getAttribute('href');
+        delete im.dataset.failed;
         this._queue();
       });
       im.addEventListener('error', () => {
-        console.warn('ha-eg-card: Bild nicht gefunden:', im.getAttribute('href'));
+        if (!im.dataset.failed) console.warn('ha-eg-card: Bild nicht geladen, neuer Versuch alle 30 Sekunden:', im.getAttribute('href'));
+        im.dataset.failed = String(performance.now());
       });
     });
     if (!side) this._showFloor(0);
@@ -446,7 +448,15 @@ class HaEgCard extends HTMLElement {
     const wrap = this._plans[fi].parentNode;
     const ok = (im, url) => im.dataset.ok === url;
     const load = (im, url) => {
-      if (im.getAttribute('href') !== url) im.setAttribute('href', url);
+      if (im.getAttribute('href') !== url) {
+        delete im.dataset.failed;
+        im.setAttribute('href', url);
+      } else if (im.dataset.failed && performance.now() - Number(im.dataset.failed) > 25000) {
+        // Home Assistant war kurz nicht erreichbar (Neustart, WLAN): noch einmal laden, sonst bliebe das gezeichnete Haus stehen.
+        im.dataset.failed = String(performance.now());
+        im.removeAttribute('href');
+        im.setAttribute('href', url);
+      }
       return ok(im, url);
     };
     // Zwei Bilder übereinander: Das neue lädt verdeckt und wird erst dann übergeblendet.

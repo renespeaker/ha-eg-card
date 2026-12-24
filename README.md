@@ -167,7 +167,7 @@ floors:
 - **seasons** kennt `spring` (ab März), `summer`, `autumn`, `winter` und `snow`.
 - **light_picture** ist dasselbe Bild nur mit dem Licht dieser Lampe, alles andere schwarz. Die Karte blendet es dazu, wenn die Lampe an ist, passend zur Helligkeit. Das Nachtbild sollte deshalb ohne Lampen gerendert sein.
 - **fade** (Standard `0.08`) ist die Breite des weichen Randes.
-- Lädt ein Bild nicht, bleibt das gezeichnete Haus sichtbar.
+- Lädt ein Bild nicht, bleibt das gezeichnete Haus sichtbar, und die Karte versucht es alle 30 Sekunden noch einmal.
 
 ## Entwicklung
 
