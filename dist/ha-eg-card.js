@@ -199,6 +199,39 @@ function straightStair(st, name = 'stairs') {
   return out;
 }
 
+/** Zeitpläne: { name, days, automation, time }. `automation` lässt sich ein- und ausschalten, `time` ist ein input_datetime mit Uhrzeit. */
+function normalizeSchedules(list) {
+  if (list === undefined || list === null) return [];
+  if (!Array.isArray(list)) throw new Error('ha-eg-card: "schedules" muss eine Liste sein');
+  return list.map((s, i) => {
+    if (!s || (!s.automation && !s.time)) throw new Error(`ha-eg-card: "schedules[${i}]" braucht automation oder time`);
+    if (s.time && !String(s.time).startsWith('input_datetime.')) throw new Error(`ha-eg-card: "schedules[${i}].time" muss ein input_datetime sein`);
+    return { ...s, name: s.name || s.automation || s.time };
+  });
+}
+
+/** „06:45“, „06:45:00“ oder getippt „645“, „6.45“ in Minuten seit Mitternacht, sonst null. */
+function parseTime(v) {
+  const m = /^(\d{1,2})[:.]?(\d{2})(:\d{2})?$/.exec(String(v === undefined || v === null ? '' : v).trim());
+  return m && Number(m[1]) < 24 && Number(m[2]) < 60 ? Number(m[1]) * 60 + Number(m[2]) : null;
+}
+
+/** Minuten als „06:45“, über Mitternacht hinweg. */
+function formatTime(min) {
+  const v = ((Math.round(min) % 1440) + 1440) % 1440;
+  return `${String(Math.floor(v / 60)).padStart(2, '0')}:${String(v % 60).padStart(2, '0')}`;
+}
+
+/** Zustand eines Zeitplans. `on` ist null, wenn die Automation fehlt oder nicht angegeben ist, `minutes` null ohne lesbare Uhrzeit. */
+function scheduleState(s, states) {
+  const a = s.automation ? states[s.automation] : null;
+  const t = s.time ? states[s.time] : null;
+  const on = a && (a.state === 'on' || a.state === 'off') ? a.state === 'on' : null;
+  const minutes = t ? parseTime(t.state) : null;
+  const missing = s.automation && on === null ? 'Automation nicht gefunden' : s.time && minutes === null ? 'Uhrzeit-Helfer nicht gefunden' : '';
+  return { on, minutes, missing };
+}
+
 function normalizeConfig(config) {
   if (!config || !Array.isArray(config.floors) || !config.floors.length) {
     throw new Error('ha-eg-card: "floors" braucht mindestens ein Geschoss (name, size, walls, markers), siehe README');
@@ -212,6 +245,7 @@ function normalizeConfig(config) {
     recent_s: 300,
     ...config,
     view,
+    schedules: normalizeSchedules(config.schedules),
     floors: config.floors.map(normalizeFloor),
   };
 }
@@ -1087,7 +1121,7 @@ function overview(floors, states, now, opts = {}) {
 }
 
 
-const VERSION = '0.3.2';
+const VERSION = '0.4.0';
 const DESIGN_W = 1280;
 const DESIGN_H = 1024;
 
@@ -1269,6 +1303,19 @@ button.tab.on{background:var(--text);color:var(--card);border-color:var(--text)}
 .btn.sm{height:38px;padding:0 10px;font-size:13px;gap:4px}
 .btn.sm .ic{width:20px;height:20px}
 .crow{gap:8px}
+.scheds{display:flex;gap:10px;flex-wrap:wrap}
+.sch{flex:1;min-width:480px;display:flex;align-items:center;gap:10px;background:var(--inner);border-radius:12px;padding:8px 14px}
+.sch>.ic{width:24px;height:24px;color:var(--muted);flex:none}
+.sch .sn{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.sch .sn b{font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sch .sn span{font-size:12.5px;color:var(--muted)}
+.sch .sn .err{color:var(--bad);font-weight:600}
+.sch input{width:88px;height:44px;border:1.5px solid var(--border);border-radius:10px;background:var(--card);color:var(--text);font:700 18px Inter,Roboto,system-ui,sans-serif;font-variant-numeric:tabular-nums;text-align:center;padding:0}
+.sch .btn{width:48px;padding:0;font-size:20px}
+.sch.off input{opacity:.5}
+.sch button.tg{border:0;padding:0;cursor:pointer}
+.sch button.tg::after{content:'';position:absolute;inset:-10px}
+.sch .tg.on{background:var(--good)}.sch .tg.fail{background:var(--bad)}
 .crow .btn.sm{width:34px;padding:0}
 .cols{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr) minmax(0,1fr) minmax(0,1fr);gap:12px}
 .col{background:var(--inner);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:10px;min-height:0}
@@ -1333,6 +1380,7 @@ button.tab.on{background:var(--text);color:var(--card);border-color:var(--text)}
 class HaEgCard extends HTMLElement {
   setConfig(config) {
     this._config = normalizeConfig(config);
+    this._sched = {};
     this._teardown();
     this._started = false;
     if (this._hass && this.isConnected) this._start();
@@ -1415,6 +1463,7 @@ class HaEgCard extends HTMLElement {
     }
     if (c.energy) for (const k of ['solar', 'soc', 'battery', 'house', 'grid_import', 'grid_export']) if (c.energy[k]) ids.add(c.energy[k]);
     if (c.sun) ids.add(c.sun.entity || 'sun.sun');
+    for (const s of c.schedules) for (const k of ['automation', 'time']) if (s[k]) ids.add(s[k]);
     if (c.sun && c.sun.weather) ids.add(c.sun.weather);
     if (c.snow && c.snow.entity) ids.add(c.snow.entity);
     this._watch = [...ids];
@@ -1746,10 +1795,48 @@ class HaEgCard extends HTMLElement {
     return out;
   }
 
+  /** Eine Zeile je Zeitplan: Uhrzeit verstellen, Automation ein- und ausschalten. */
+  _scheduleRow(s, i) {
+    const st = scheduleState(s, this._hass.states);
+    const p = this._sched[i] || {};
+    const min = p.minutes === undefined ? st.minutes : p.minutes;
+    const info = p.error || st.missing;
+    const sub = info ? `<span class="err">${esc(info)}</span>` : `<span>${esc([s.days, st.on === false ? 'ausgeschaltet' : ''].filter(Boolean).join(' · ') || 'täglich')}</span>`;
+    const time = s.time && min !== null
+      ? `<button class="btn" data-sd="${i}" data-by="-5" aria-label="5 Minuten früher">−</button><input type="text" inputmode="numeric" maxlength="5" autocomplete="off" data-st="${i}" value="${formatTime(min)}" aria-label="Uhrzeit ${esc(s.name)}"><button class="btn" data-sd="${i}" data-by="5" aria-label="5 Minuten später">+</button>`
+      : '';
+    const sw = st.on !== null ? `<button class="tg${st.on ? ' on' : ''}" role="switch" aria-checked="${st.on}" aria-label="${esc(s.name)}" data-sw="${i}"><b></b></button>` : '';
+    return `<div class="sch${st.on === false ? ' off' : ''}">${svg(I.clock)}<div class="sn"><b>${esc(s.name)}</b>${sub}</div>${time}${sw}</div>`;
+  }
+
+  /** Neue Uhrzeit sofort anzeigen und erst speichern, wenn kurz nicht mehr getippt wurde. */
+  _setSchedule(i, minutes) {
+    const old = this._sched[i];
+    if (old) clearTimeout(old.timer);
+    const p = { minutes: parseTime(formatTime(minutes)) };
+    this._sched[i] = p;
+    const done = (error) => {
+      if (this._sched[i] !== p) return;
+      if (error) this._sched[i] = { error };
+      else delete this._sched[i];
+      if (this._ctl) this._renderControl();
+    };
+    p.timer = setTimeout(async () => {
+      const ok = await this._call('input_datetime', 'set_datetime', { entity_id: this._config.schedules[i].time, time: `${formatTime(p.minutes)}:00` });
+      // Kurz warten, bis Home Assistant den neuen Wert meldet, sonst springt die Anzeige zurück
+      if (ok) p.timer = setTimeout(done, 1500);
+      else done('Nicht gespeichert');
+    }, 800);
+    this._renderControl();
+  }
+
   _renderControl() {
     const e = this._el;
     const st = this._ctl;
     if (!e || !st) return;
+    // Nicht neu zeichnen, solange jemand eine Uhrzeit eintippt
+    const edit = this.shadowRoot.activeElement;
+    if (edit && edit.dataset.st) return;
     const c = this._config;
     const now = new Date();
     const all = this._controlItems(now);
@@ -1785,6 +1872,7 @@ class HaEgCard extends HTMLElement {
     e.over.innerHTML = `<div class="ctl" role="dialog">
       <div class="mhd"><div class="mi">${svg(I.grid)}</div><div><b>Alles steuern</b><span>Antippen schaltet · halten zeigt Details</span></div>${tabs}<button class="x" data-m="close" aria-label="Schließen">${svg(I.close)}</button></div>
       <div class="quick2">${quick.join('')}</div>
+      ${c.schedules.length ? `<div class="scheds">${c.schedules.map((s, i) => this._scheduleRow(s, i)).join('')}</div>` : ''}
       <div class="cols">${groups.map(([t, ic, list]) => `<div class="col"><h2>${svg(ic)}${esc(t)}<span class="cnt">${list.length}</span></h2><div class="rows">${list.length ? list.map(row).join('') : '<div class="none">nichts hier</div>'}</div></div>`).join('')}</div>
     </div>`;
     const keep = () => this._armMenuClose(Math.max(60, Number(c.menu_close_s) || 20));
@@ -1793,6 +1881,26 @@ class HaEgCard extends HTMLElement {
     const flash = async (b, p) => { keep(); const ok = await p; b.classList.add(ok ? 'done' : 'fail'); setTimeout(() => b.classList.remove('done', 'fail'), 1200); };
     e.over.querySelectorAll('[data-cv]').forEach((b) => b.addEventListener('click', (ev) => { ev.stopPropagation(); flash(b, this._call('cover', b.dataset.s, { entity_id: this._marker(b.dataset.cv).entity })); }));
     e.over.querySelectorAll('[data-qg]').forEach((b) => b.addEventListener('click', () => flash(b, this._call('cover', b.dataset.s, { entity_id: c.cover_groups[Number(b.dataset.qg)].entity }))));
+    e.over.querySelectorAll('[data-sd]').forEach((b) => b.addEventListener('click', () => {
+      keep();
+      const i = Number(b.dataset.sd);
+      this._setSchedule(i, parseTime(e.over.querySelector(`[data-st="${i}"]`).value) + Number(b.dataset.by));
+    }));
+    e.over.querySelectorAll('[data-st]').forEach((f) => {
+      f.addEventListener('focus', () => f.select());
+      f.addEventListener('input', keep);
+      f.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') f.blur(); });
+      f.addEventListener('blur', () => {
+        const i = Number(f.dataset.st);
+        const min = parseTime(f.value);
+        if (min !== null && f.value !== f.defaultValue) this._setSchedule(i, min);
+        else setTimeout(() => this._renderControl());
+      });
+    });
+    e.over.querySelectorAll('[data-sw]').forEach((b) => b.addEventListener('click', () => {
+      const s = c.schedules[Number(b.dataset.sw)];
+      flash(b, this._call('automation', b.classList.contains('on') ? 'turn_off' : 'turn_on', { entity_id: s.automation }));
+    }));
     const q = e.over.querySelector('[data-q="lights"]');
     if (q) q.addEventListener('click', () => flash(q, Promise.all(lightsOn.map((it) => { const d = it.m.entity.split('.')[0]; return this._call(['light', 'switch'].includes(d) ? d : 'homeassistant', 'turn_off', { entity_id: it.m.entity }); })).then((r) => r.every(Boolean))));
     const hold = Number(c.hold_ms) || 500;

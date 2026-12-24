@@ -197,6 +197,39 @@ export function straightStair(st, name = 'stairs') {
   return out;
 }
 
+/** Zeitpläne: { name, days, automation, time }. `automation` lässt sich ein- und ausschalten, `time` ist ein input_datetime mit Uhrzeit. */
+export function normalizeSchedules(list) {
+  if (list === undefined || list === null) return [];
+  if (!Array.isArray(list)) throw new Error('ha-eg-card: "schedules" muss eine Liste sein');
+  return list.map((s, i) => {
+    if (!s || (!s.automation && !s.time)) throw new Error(`ha-eg-card: "schedules[${i}]" braucht automation oder time`);
+    if (s.time && !String(s.time).startsWith('input_datetime.')) throw new Error(`ha-eg-card: "schedules[${i}].time" muss ein input_datetime sein`);
+    return { ...s, name: s.name || s.automation || s.time };
+  });
+}
+
+/** „06:45“, „06:45:00“ oder getippt „645“, „6.45“ in Minuten seit Mitternacht, sonst null. */
+export function parseTime(v) {
+  const m = /^(\d{1,2})[:.]?(\d{2})(:\d{2})?$/.exec(String(v === undefined || v === null ? '' : v).trim());
+  return m && Number(m[1]) < 24 && Number(m[2]) < 60 ? Number(m[1]) * 60 + Number(m[2]) : null;
+}
+
+/** Minuten als „06:45“, über Mitternacht hinweg. */
+export function formatTime(min) {
+  const v = ((Math.round(min) % 1440) + 1440) % 1440;
+  return `${String(Math.floor(v / 60)).padStart(2, '0')}:${String(v % 60).padStart(2, '0')}`;
+}
+
+/** Zustand eines Zeitplans. `on` ist null, wenn die Automation fehlt oder nicht angegeben ist, `minutes` null ohne lesbare Uhrzeit. */
+export function scheduleState(s, states) {
+  const a = s.automation ? states[s.automation] : null;
+  const t = s.time ? states[s.time] : null;
+  const on = a && (a.state === 'on' || a.state === 'off') ? a.state === 'on' : null;
+  const minutes = t ? parseTime(t.state) : null;
+  const missing = s.automation && on === null ? 'Automation nicht gefunden' : s.time && minutes === null ? 'Uhrzeit-Helfer nicht gefunden' : '';
+  return { on, minutes, missing };
+}
+
 export function normalizeConfig(config) {
   if (!config || !Array.isArray(config.floors) || !config.floors.length) {
     throw new Error('ha-eg-card: "floors" braucht mindestens ein Geschoss (name, size, walls, markers), siehe README');
@@ -210,6 +243,7 @@ export function normalizeConfig(config) {
     recent_s: 300,
     ...config,
     view,
+    schedules: normalizeSchedules(config.schedules),
     floors: config.floors.map(normalizeFloor),
   };
 }

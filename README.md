@@ -89,6 +89,7 @@ Alles in Metern, vom Hausplan abgelesen. **x** läuft von links nach rechts, **y
 | `night` | Nachtansicht: `false` aus, `true` immer an | folgt `sun` |
 | `control` | Knopf „Alles steuern“ im Kopf | `true` |
 | `cover_groups` | Rollo-Gruppen im Rollo-Menü: Liste mit `entity`, `name` | – |
+| `schedules` | Zeitpläne in „Alles steuern“: Liste mit `name`, `days` (nur Text), `automation`, `time`, siehe [Zeitpläne](#zeitpläne) | – |
 | `actions` | Knöpfe im Kopf: Liste mit `name`, `icon`, `service`, `entity`, `data` | – |
 | `hold_ms` | Haltezeit für das Detailfenster | `500` |
 | `menu_close_s` | Rollo-Menü schließt nach so vielen Sekunden | `20` |
@@ -138,6 +139,29 @@ Alles in Metern, vom Hausplan abgelesen. **x** läuft von links nach rechts, **y
 | `navigation_path` | Ziel beim Antippen |
 | `summary` | `false` nimmt die Nadel aus der Übersicht im Kopf |
 | `label` | eigene, kürzere Beschriftung im Plan (die Liste „Alles steuern“ nutzt `name`), `false` blendet sie aus |
+
+## Zeitpläne
+
+In „Alles steuern“ lassen sich Uhrzeiten von Automationen verstellen und die Automationen ein- und ausschalten, z. B. für die Rollos. Die Automation läuft weiter in Home Assistant, die Karte stellt nur ihre Uhrzeit ein.
+
+1. Je Uhrzeit einen Helfer „Datum und/oder Uhrzeit“ anlegen, Art „Uhrzeit“.
+2. Die Automation startet zur Zeit des Helfers:
+
+   ```yaml
+   triggers:
+     - trigger: time
+       at: input_datetime.rollos_auf
+   ```
+
+3. In der Karte:
+
+   ```yaml
+   schedules:
+     - {name: Rollos auf, days: Mo–Fr, automation: automation.rollos_auf, time: input_datetime.rollos_auf}
+     - {name: Rollos zu, days: täglich, automation: automation.rollos_zu, time: input_datetime.rollos_zu}
+   ```
+
+`days` ist nur die Beschriftung; an welchen Tagen etwas läuft, steht in der Automation. Ohne `time` erscheint nur der Schalter, ohne `automation` nur die Uhrzeit.
 
 ## Eigene Bilder
 

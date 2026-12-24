@@ -14,6 +14,9 @@ import {
   coverPosition,
   statusTone,
   valueText,
+  parseTime,
+  formatTime,
+  scheduleState,
   tapAction,
   pinSvg,
   coneSvg,
@@ -418,4 +421,27 @@ test('Jahreszeit und Schnee', () => {
   assert.equal(s({ entity: 'sensor.s' }, { ...w('snowy', 0), 'sensor.s': { state: '0' } }, 0).snow, false, 'eigene Entität entscheidet');
   assert.equal(s({ entity: 'sensor.s' }, { 'sensor.s': { state: '4' } }, 0).snow, true);
   assert.equal(s(undefined, {}, vor(1)).snow, false);
+});
+
+test('Zeitpläne', () => {
+  assert.equal(parseTime('06:45:00'), 405);
+  for (const v of ['6:45', '645', '0645', '6.45']) assert.equal(parseTime(v), 405, v);
+  for (const v of ['25:00', '12:60', 'unknown', '', undefined, '2026-01-01 06:45:00']) assert.equal(parseTime(v), null, String(v));
+  assert.equal(formatTime(405), '06:45');
+  assert.equal(formatTime(-5), '23:55');
+  assert.equal(formatTime(1440), '00:00');
+  const mit = (schedules) => normalizeConfig({ floors: [{ size: [8, 10] }], schedules }).schedules;
+  assert.deepEqual(mit(undefined), []);
+  assert.equal(mit([{ automation: 'automation.a' }])[0].name, 'automation.a');
+  assert.throws(() => mit([{ name: 'x' }]), /automation oder time/);
+  assert.throws(() => mit([{ time: 'sensor.x' }]), /input_datetime/);
+  assert.throws(() => mit({}), /Liste/);
+  const s = { automation: 'automation.a', time: 'input_datetime.t' };
+  const st = (a, t) => scheduleState(s, { 'automation.a': a && { state: a }, 'input_datetime.t': t && { state: t } });
+  assert.deepEqual(st('on', '06:45:00'), { on: true, minutes: 405, missing: '' });
+  assert.equal(st('off', '06:45:00').on, false);
+  assert.match(st(null, '06:45:00').missing, /Automation/);
+  assert.match(st('unavailable', '06:45:00').missing, /Automation/);
+  assert.match(st('on', 'unknown').missing, /Helfer/);
+  assert.equal(scheduleState({ automation: 'automation.a' }, { 'automation.a': { state: 'on' } }).missing, '');
 });
