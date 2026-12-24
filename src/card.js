@@ -33,7 +33,7 @@ import {
   ICONS,
 } from './logic.js';
 
-const VERSION = '0.4.0';
+const VERSION = '0.4.1';
 const DESIGN_W = 1280;
 const DESIGN_H = 1024;
 
@@ -860,7 +860,7 @@ class HaEgCard extends HTMLElement {
     pills.push(ov.open.length ? `<span class="pill bad">${svg(I.door)}${ov.open.length} offen</span>` : '<span class="pill good">Türen und Fenster zu</span>');
     if (ov.motion.length) pills.push(`<span class="pill motion">${svg(I.walk)}Bewegung</span>`);
     if (ov.ring.length) pills.push('<span class="pill ring">Klingel</span>');
-    if (ov.covers) pills.push(`<span class="pill">${svg(I.blinds)}${ov.coversClosed ? `${ov.coversClosed} von ${ov.covers} Rollos unten` : 'Rollos oben'}</span>`);
+    if (ov.covers) pills.push(`<span class="pill">${svg(I.blinds)}${ov.coversClosed ? `${ov.coversClosed} von ${ov.covers} Rollos unten` : ov.coversPartly ? 'Rollos teils unten' : 'Rollos oben'}</span>`);
     if (ov.running.length) pills.push(`<span class="pill">${svg(I.washer)}${ov.running.join(', ')} läuft</span>`);
     if (ov.missing) pills.push(`<span class="pill bad">${ov.missing} ohne Verbindung</span>`);
     e.pills.innerHTML = pills.join('');

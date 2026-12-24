@@ -296,7 +296,9 @@ test('Zusammenfassung im Kopf', () => {
   assert.deepEqual(ov.motion, ['Garten']);
   assert.deepEqual(ov.running, ['Spülmaschine', 'Waschmaschine']);
   assert.equal(ov.covers, 4);
-  assert.equal(ov.coversClosed, 3);
+  // Halb offene Rollos zählen nicht als unten.
+  assert.equal(ov.coversClosed, 2);
+  assert.equal(ov.coversPartly, 1);
   assert.equal(ov.level, 'bad');
   assert.equal(ov.headline, 'Terrassentür offen');
   const ruhig = overview(c.floors, {}, now);
