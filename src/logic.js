@@ -1089,7 +1089,7 @@ export function glowSvg(m, pr, id) {
  * Liefert auch Titelzeile, Unterzeile und Stufe (good | motion | bad) für das Abzeichen.
  */
 export function overview(floors, states, now, opts = {}) {
-  const res = { lights: [], open: [], motion: [], running: [], covers: 0, coversClosed: 0, missing: 0, ring: [] };
+  const res = { lights: [], open: [], motion: [], running: [], covers: 0, coversClosed: 0, coversPartly: 0, missing: 0, ring: [] };
   for (const fl of floors) {
     for (const m of fl.markers) {
       if (m.summary === false) continue;
@@ -1103,7 +1103,8 @@ export function overview(floors, states, now, opts = {}) {
       if (s.type === 'appliance' && s.active) res.running.push(name);
       if (s.type === 'cover' && !s.missing) {
         res.covers++;
-        if (s.bar !== null && s.bar > 0.02) res.coversClosed++;
+        if (s.bar !== null && s.bar >= 0.98) res.coversClosed++;
+        else if (s.bar !== null && s.bar > 0.02) res.coversPartly++;
       }
     }
   }
