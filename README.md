@@ -161,6 +161,8 @@ In „Alles steuern“ lassen sich Uhrzeiten von Automationen verstellen und die
      - {name: Rollos zu, days: täglich, automation: automation.rollos_zu, time: input_datetime.rollos_zu}
    ```
 
+Antippen der Uhrzeit öffnet ein Ziffernblatt, damit es auch am Wandpanel ohne Tastatur geht: `0645` oder kurz `645`, dann „Übernehmen“. − und + verstellen um 5 Minuten.
+
 `days` ist nur die Beschriftung; an welchen Tagen etwas läuft, steht in der Automation. Ohne `time` erscheint nur der Schalter, ohne `automation` nur die Uhrzeit.
 
 ## Eigene Bilder

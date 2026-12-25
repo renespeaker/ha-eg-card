@@ -214,6 +214,24 @@ export function parseTime(v) {
   return m && Number(m[1]) < 24 && Number(m[2]) < 60 ? Number(m[1]) * 60 + Number(m[2]) : null;
 }
 
+/**
+ * Ziffernblatt: eine Ziffer an die bisherige Eingabe anhängen („06“ + „4“ → „064“).
+ * „7“ wird gleich zu „07“, nach vier Ziffern beginnt eine neue Eingabe. null, wenn daraus keine Uhrzeit werden kann.
+ */
+export function padDigit(digits, d) {
+  const cur = digits.length >= 4 ? '' : digits;
+  const n = Number(d);
+  if (cur === '') return n > 2 ? `0${n}` : String(n);
+  if (cur === '2' && n > 3) return n < 6 ? `02${n}` : null;
+  if (cur.length === 2 && n > 5) return null;
+  return cur + n;
+}
+
+/** Eingabe des Ziffernblatts als Minuten: „0645“ → 405, „07“ → 7 Uhr. null, solange die Stunde fehlt. */
+export function padMinutes(digits) {
+  return digits.length < 2 ? null : parseTime(digits.padEnd(4, '0'));
+}
+
 /** Minuten als „06:45“, über Mitternacht hinweg. */
 export function formatTime(min) {
   const v = ((Math.round(min) % 1440) + 1440) % 1440;
