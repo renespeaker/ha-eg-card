@@ -216,6 +216,24 @@ function parseTime(v) {
   return m && Number(m[1]) < 24 && Number(m[2]) < 60 ? Number(m[1]) * 60 + Number(m[2]) : null;
 }
 
+/**
+ * Ziffernblatt: eine Ziffer an die bisherige Eingabe anhängen („06“ + „4“ → „064“).
+ * „7“ wird gleich zu „07“, nach vier Ziffern beginnt eine neue Eingabe. null, wenn daraus keine Uhrzeit werden kann.
+ */
+function padDigit(digits, d) {
+  const cur = digits.length >= 4 ? '' : digits;
+  const n = Number(d);
+  if (cur === '') return n > 2 ? `0${n}` : String(n);
+  if (cur === '2' && n > 3) return n < 6 ? `02${n}` : null;
+  if (cur.length === 2 && n > 5) return null;
+  return cur + n;
+}
+
+/** Eingabe des Ziffernblatts als Minuten: „0645“ → 405, „07“ → 7 Uhr. null, solange die Stunde fehlt. */
+function padMinutes(digits) {
+  return digits.length < 2 ? null : parseTime(digits.padEnd(4, '0'));
+}
+
 /** Minuten als „06:45“, über Mitternacht hinweg. */
 function formatTime(min) {
   const v = ((Math.round(min) % 1440) + 1440) % 1440;
@@ -1122,7 +1140,7 @@ function overview(floors, states, now, opts = {}) {
 }
 
 
-const VERSION = '0.4.1';
+const VERSION = '0.4.2';
 const DESIGN_W = 1280;
 const DESIGN_H = 1024;
 
@@ -1311,12 +1329,27 @@ button.tab.on{background:var(--text);color:var(--card);border-color:var(--text)}
 .sch .sn b{font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sch .sn span{font-size:12.5px;color:var(--muted)}
 .sch .sn .err{color:var(--bad);font-weight:600}
-.sch input{width:88px;height:44px;border:1.5px solid var(--border);border-radius:10px;background:var(--card);color:var(--text);font:700 18px Inter,Roboto,system-ui,sans-serif;font-variant-numeric:tabular-nums;text-align:center;padding:0}
+.sch .tm{width:88px;height:44px;border:1.5px solid var(--border);border-radius:10px;background:var(--card);color:var(--text);font:700 18px Inter,Roboto,system-ui,sans-serif;font-variant-numeric:tabular-nums;text-align:center;padding:0;cursor:pointer}
 .sch .btn{width:48px;padding:0;font-size:20px}
-.sch.off input{opacity:.5}
+.sch.off .tm{opacity:.5}
 .sch button.tg{border:0;padding:0;cursor:pointer}
 .sch button.tg::after{content:'';position:absolute;inset:-10px}
 .sch .tg.on{background:var(--good)}.sch .tg.fail{background:var(--bad)}
+/* Ziffernblatt für die Uhrzeit: das Wall Panel hat keine eigene Tastatur */
+.padbg{position:absolute;inset:0;background:rgba(10,14,18,.5);display:grid;place-items:center;z-index:2}
+.pad{width:380px;background:var(--card);border-radius:16px;padding:20px;display:flex;flex-direction:column;gap:14px;box-shadow:0 20px 60px rgba(0,0,0,.45);user-select:none;-webkit-user-select:none;touch-action:manipulation}
+.pad:focus{outline:none}
+.pad .pt{display:flex;justify-content:space-between;align-items:baseline;font-size:17px;font-weight:700}
+.pad .pt span{font-size:13px;font-weight:500;color:var(--muted)}
+.pad .pv{height:76px;border-radius:12px;background:var(--inner);display:flex;align-items:center;justify-content:center;font-size:46px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:.02em}
+.pad .pv i{font-style:normal;color:var(--off)}
+.pad .keys{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.pad .btn{height:66px;font-size:26px;font-weight:700;background:var(--inner);padding:0}
+.pad .btn:active{border-color:var(--text)}
+.pad .btn[disabled]{opacity:.35}
+.pad .btn.w{font-size:16px}
+.pad .btn.ok{background:var(--text);color:var(--card);border-color:var(--text)}
+.pad .keys2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .crow .btn.sm{width:34px;padding:0}
 .cols{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr) minmax(0,1fr) minmax(0,1fr);gap:12px}
 .col{background:var(--inner);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:10px;min-height:0}
@@ -1692,6 +1725,7 @@ class HaEgCard extends HTMLElement {
     clearTimeout(this._menuT);
     this._menu = null;
     this._ctl = null;
+    this._pad = null;
     if (this._el) {
       this._el.over.hidden = true;
       this._el.over.innerHTML = '';
@@ -1804,7 +1838,7 @@ class HaEgCard extends HTMLElement {
     const info = p.error || st.missing;
     const sub = info ? `<span class="err">${esc(info)}</span>` : `<span>${esc([s.days, st.on === false ? 'ausgeschaltet' : ''].filter(Boolean).join(' · ') || 'täglich')}</span>`;
     const time = s.time && min !== null
-      ? `<button class="btn" data-sd="${i}" data-by="-5" aria-label="5 Minuten früher">−</button><input type="text" inputmode="numeric" maxlength="5" autocomplete="off" data-st="${i}" value="${formatTime(min)}" aria-label="Uhrzeit ${esc(s.name)}"><button class="btn" data-sd="${i}" data-by="5" aria-label="5 Minuten später">+</button>`
+      ? `<button class="btn" data-sd="${i}" data-by="-5" aria-label="5 Minuten früher">−</button><button class="tm" data-st="${i}" data-min="${min}" aria-label="Uhrzeit ${esc(s.name)} eingeben">${formatTime(min)}</button><button class="btn" data-sd="${i}" data-by="5" aria-label="5 Minuten später">+</button>`
       : '';
     const sw = st.on !== null ? `<button class="tg${st.on ? ' on' : ''}" role="switch" aria-checked="${st.on}" aria-label="${esc(s.name)}" data-sw="${i}"><b></b></button>` : '';
     return `<div class="sch${st.on === false ? ' off' : ''}">${svg(I.clock)}<div class="sn"><b>${esc(s.name)}</b>${sub}</div>${time}${sw}</div>`;
@@ -1831,13 +1865,68 @@ class HaEgCard extends HTMLElement {
     this._renderControl();
   }
 
+  /** Ziffernblatt über „Alles steuern“. Eine angeschlossene Tastatur geht ebenso (Ziffern, Rücktaste, Enter, Esc). */
+  _openPad(i, old, keep) {
+    const bg = document.createElement('div');
+    const p = { digits: '' };
+    this._pad = p;
+    bg.className = 'padbg';
+    bg.innerHTML = `<div class="pad" role="dialog" aria-label="Uhrzeit eingeben" tabindex="-1">
+      <div class="pt">${esc(this._config.schedules[i].name)}<span>bisher ${formatTime(old)}</span></div>
+      <div class="pv" aria-live="polite"></div>
+      <div class="keys">${['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => `<button class="btn" data-d="${d}">${d}</button>`).join('')}<button class="btn w" data-d="clear">Leeren</button><button class="btn" data-d="0">0</button><button class="btn" data-d="back" aria-label="Letzte Ziffer löschen">⌫</button></div>
+      <div class="keys2"><button class="btn w" data-d="cancel">Abbrechen</button><button class="btn w ok" data-d="ok">Übernehmen</button></div>
+    </div>`;
+    const draw = () => {
+      const t = p.digits;
+      const at = (n) => t[n] || '<i>–</i>';
+      bg.querySelector('.pv').innerHTML = `<span>${at(0)}${at(1)}:${at(2)}${at(3)}</span>`;
+      bg.querySelectorAll('[data-d]').forEach((b) => {
+        const d = b.dataset.d;
+        b.disabled = d === 'ok' ? padMinutes(t) === null : d === 'back' || d === 'clear' ? !t : d !== 'cancel' && padDigit(t, d) === null;
+      });
+    };
+    const press = (d) => {
+      keep();
+      if (d === 'cancel' || d === 'ok') {
+        const min = d === 'ok' ? padMinutes(p.digits) : null;
+        if (d === 'ok' && min === null) return;
+        this._pad = null;
+        bg.remove();
+        if (min !== null && min !== old) this._setSchedule(i, min);
+        else this._renderControl();
+        return;
+      }
+      if (d === 'clear') p.digits = '';
+      else if (d === 'back') p.digits = p.digits.slice(0, -1);
+      else p.digits = padDigit(p.digits, d) || p.digits;
+      draw();
+    };
+    bg.addEventListener('click', (ev) => {
+      if (ev.target === bg) return press('cancel');
+      const b = ev.target.closest('[data-d]');
+      if (!b) return;
+      press(b.dataset.d);
+      // Der Knopf kann jetzt gesperrt sein und nähme dann keine Tasten mehr an
+      if (this._pad === p && ev.detail) bg.querySelector('.pad').focus({ preventScroll: true });
+    });
+    bg.addEventListener('keydown', (ev) => {
+      const d = /^\d$/.test(ev.key) ? ev.key : { Backspace: 'back', Escape: 'cancel' }[ev.key] || (ev.key === 'Enter' && !ev.target.closest('button') ? 'ok' : null);
+      // Sonst löst Home Assistant mit denselben Tasten eigene Kurzbefehle aus
+      ev.stopPropagation();
+      if (d) { ev.preventDefault(); press(d); }
+    });
+    this._el.over.appendChild(bg);
+    draw();
+    bg.querySelector('.pad').focus({ preventScroll: true });
+  }
+
   _renderControl() {
     const e = this._el;
     const st = this._ctl;
     if (!e || !st) return;
     // Nicht neu zeichnen, solange jemand eine Uhrzeit eintippt
-    const edit = this.shadowRoot.activeElement;
-    if (edit && edit.dataset.st) return;
+    if (this._pad) return;
     const c = this._config;
     const now = new Date();
     const all = this._controlItems(now);
@@ -1885,18 +1974,10 @@ class HaEgCard extends HTMLElement {
     e.over.querySelectorAll('[data-sd]').forEach((b) => b.addEventListener('click', () => {
       keep();
       const i = Number(b.dataset.sd);
-      this._setSchedule(i, parseTime(e.over.querySelector(`[data-st="${i}"]`).value) + Number(b.dataset.by));
+      this._setSchedule(i, Number(e.over.querySelector(`[data-st="${i}"]`).dataset.min) + Number(b.dataset.by));
     }));
     e.over.querySelectorAll('[data-st]').forEach((f) => {
-      f.addEventListener('focus', () => f.select());
-      f.addEventListener('input', keep);
-      f.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') f.blur(); });
-      f.addEventListener('blur', () => {
-        const i = Number(f.dataset.st);
-        const min = parseTime(f.value);
-        if (min !== null && f.value !== f.defaultValue) this._setSchedule(i, min);
-        else setTimeout(() => this._renderControl());
-      });
+      f.addEventListener('click', () => { keep(); this._openPad(Number(f.dataset.st), Number(f.dataset.min), keep); });
     });
     e.over.querySelectorAll('[data-sw]').forEach((b) => b.addEventListener('click', () => {
       const s = c.schedules[Number(b.dataset.sw)];

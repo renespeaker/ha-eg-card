@@ -14,6 +14,8 @@ import {
   coverPosition,
   statusTone,
   valueText,
+  padDigit,
+  padMinutes,
   parseTime,
   formatTime,
   scheduleState,
@@ -446,4 +448,20 @@ test('Zeitpläne', () => {
   assert.match(st('unavailable', '06:45:00').missing, /Automation/);
   assert.match(st('on', 'unknown').missing, /Helfer/);
   assert.equal(scheduleState({ automation: 'automation.a' }, { 'automation.a': { state: 'on' } }).missing, '');
+});
+
+test('Ziffernblatt', () => {
+  const tippe = (t) => [...t].reduce((a, d) => padDigit(a, d) ?? a, '');
+  assert.equal(tippe('0645'), '0645');
+  assert.equal(tippe('645'), '0645');
+  assert.equal(tippe('2359'), '2359');
+  assert.equal(tippe('245'), '0245');
+  assert.equal(padDigit('2', '7'), null);
+  assert.equal(padDigit('06', '6'), null);
+  assert.equal(tippe('06457'), '07', 'nach vier Ziffern neue Eingabe');
+  assert.equal(padMinutes('0645'), 405);
+  assert.equal(padMinutes('07'), 420);
+  assert.equal(padMinutes('073'), 450);
+  assert.equal(padMinutes('0'), null);
+  assert.equal(padMinutes(''), null);
 });
