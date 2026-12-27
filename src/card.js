@@ -26,6 +26,7 @@ import {
   coverPosition,
   valueText,
   scheduleState,
+  isDark,
   padDigit,
   padMinutes,
   parseTime,
@@ -35,7 +36,7 @@ import {
   ICONS,
 } from './logic.js';
 
-const VERSION = '0.4.2';
+const VERSION = '0.4.3';
 const DESIGN_W = 1280;
 const DESIGN_H = 1024;
 
@@ -438,6 +439,8 @@ class HaEgCard extends HTMLElement {
     clearTimeout(this._menuT);
     clearTimeout(this._holdT);
     cancelAnimationFrame(this._raf);
+    // Sonst wartet _queue ewig auf das abgebrochene Bild und die Karte bliebe leer
+    this._raf = 0;
     this._el = null;
   }
 
@@ -911,8 +914,8 @@ class HaEgCard extends HTMLElement {
     const e = this._el;
     if (!h || !e) return;
     const now = new Date();
-    const dark = c.theme === 'dark' || (c.theme === 'auto' && h.themes && h.themes.darkMode);
-    this.setAttribute('data-theme', dark ? 'dark' : 'light');
+    this._dark = isDark(c.theme, h.themes, this._dark);
+    this.setAttribute('data-theme', this._dark ? 'dark' : 'light');
     const opts = { recent_s: c.recent_s };
 
     const ov = overview(c.floors, h.states, now, opts);

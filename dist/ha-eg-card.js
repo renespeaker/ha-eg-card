@@ -250,13 +250,22 @@ function scheduleState(s, states) {
   return { on, minutes, missing };
 }
 
+/**
+ * Dunkel zeichnen? `light` und `dark` sind fest, alles andere folgt Home Assistant.
+ * Beim Neuladen der Themes fehlt darkMode kurz, dann bleibt es wie bisher.
+ */
+function isDark(theme, themes, before = false) {
+  if (theme === 'light' || theme === 'dark') return theme === 'dark';
+  return themes && typeof themes.darkMode === 'boolean' ? themes.darkMode : Boolean(before);
+}
+
 function normalizeConfig(config) {
   if (!config || !Array.isArray(config.floors) || !config.floors.length) {
     throw new Error('ha-eg-card: "floors" braucht mindestens ein Geschoss (name, size, walls, markers), siehe README');
   }
   const view = { ...DEFAULT_VIEW, ...(config.view || {}) };
   return {
-    theme: 'light',
+    theme: 'auto',
     title: 'Haus',
     hold_ms: 500,
     menu_close_s: 20,
@@ -1140,7 +1149,7 @@ function overview(floors, states, now, opts = {}) {
 }
 
 
-const VERSION = '0.4.2';
+const VERSION = '0.4.3';
 const DESIGN_W = 1280;
 const DESIGN_H = 1024;
 
@@ -1543,6 +1552,8 @@ class HaEgCard extends HTMLElement {
     clearTimeout(this._menuT);
     clearTimeout(this._holdT);
     cancelAnimationFrame(this._raf);
+    // Sonst wartet _queue ewig auf das abgebrochene Bild und die Karte bliebe leer
+    this._raf = 0;
     this._el = null;
   }
 
@@ -2016,8 +2027,8 @@ class HaEgCard extends HTMLElement {
     const e = this._el;
     if (!h || !e) return;
     const now = new Date();
-    const dark = c.theme === 'dark' || (c.theme === 'auto' && h.themes && h.themes.darkMode);
-    this.setAttribute('data-theme', dark ? 'dark' : 'light');
+    this._dark = isDark(c.theme, h.themes, this._dark);
+    this.setAttribute('data-theme', this._dark ? 'dark' : 'light');
     const opts = { recent_s: c.recent_s };
 
     const ov = overview(c.floors, h.states, now, opts);

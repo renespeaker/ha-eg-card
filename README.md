@@ -73,7 +73,7 @@ Alles in Metern, vom Hausplan abgelesen. **x** läuft von links nach rechts, **y
 
 | Schlüssel | Bedeutung | Standard |
 |---|---|---|
-| `theme` | `light`, `dark` oder `auto` (folgt Home Assistant) | `light` |
+| `theme` | `light`, `dark` oder `auto` (folgt Home Assistant) | `auto` |
 | `title` | Name des Hauses in der Übersicht | `Haus` |
 | `height` | Höhe der Karte | ganze Ansicht |
 | `layout` | `tabs` zeigt die Geschosse einzeln mit Reitern (bei mehr als zwei Geschossen automatisch) | nebeneinander |
