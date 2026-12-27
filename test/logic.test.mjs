@@ -14,6 +14,7 @@ import {
   coverPosition,
   statusTone,
   valueText,
+  isDark,
   padDigit,
   padMinutes,
   parseTime,
@@ -63,7 +64,7 @@ test('Konfiguration wird geprüft und ergänzt', () => {
   assert.throws(() => normalizeConfig({ floors: [{ ...floor, markers: [{ entity: 'light.a', y: 2 }] }] }), /pos/);
   assert.throws(() => normalizeConfig({ floors: [{ ...floor, walls: 'nein' }] }), /walls/);
   const c = normalizeConfig({ floors: [floor] });
-  assert.equal(c.theme, 'light');
+  assert.equal(c.theme, 'auto');
   assert.equal(c.view.wall_height, 0.8);
   assert.equal(c.floors[0].w, 8);
   assert.equal(c.floors[0].t, 0.3);
@@ -464,4 +465,14 @@ test('Ziffernblatt', () => {
   assert.equal(padMinutes('073'), 450);
   assert.equal(padMinutes('0'), null);
   assert.equal(padMinutes(''), null);
+});
+
+test('Hell oder dunkel', () => {
+  assert.equal(normalizeConfig({ floors: [{ size: [8, 10] }] }).theme, 'auto', 'ohne theme wie Home Assistant');
+  assert.equal(isDark('auto', { darkMode: true }), true);
+  assert.equal(isDark('auto', { darkMode: false }, true), false);
+  assert.equal(isDark('auto', {}, true), true, 'kurz ohne Angabe bleibt es dunkel');
+  assert.equal(isDark('auto', null), false);
+  assert.equal(isDark('light', { darkMode: true }), false);
+  assert.equal(isDark('dark', { darkMode: false }), true);
 });

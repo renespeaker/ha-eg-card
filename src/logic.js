@@ -248,13 +248,22 @@ export function scheduleState(s, states) {
   return { on, minutes, missing };
 }
 
+/**
+ * Dunkel zeichnen? `light` und `dark` sind fest, alles andere folgt Home Assistant.
+ * Beim Neuladen der Themes fehlt darkMode kurz, dann bleibt es wie bisher.
+ */
+export function isDark(theme, themes, before = false) {
+  if (theme === 'light' || theme === 'dark') return theme === 'dark';
+  return themes && typeof themes.darkMode === 'boolean' ? themes.darkMode : Boolean(before);
+}
+
 export function normalizeConfig(config) {
   if (!config || !Array.isArray(config.floors) || !config.floors.length) {
     throw new Error('ha-eg-card: "floors" braucht mindestens ein Geschoss (name, size, walls, markers), siehe README');
   }
   const view = { ...DEFAULT_VIEW, ...(config.view || {}) };
   return {
-    theme: 'light',
+    theme: 'auto',
     title: 'Haus',
     hold_ms: 500,
     menu_close_s: 20,
